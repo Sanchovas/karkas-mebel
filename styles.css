@@ -430,8 +430,16 @@ dialog::backdrop { background: #151d17a6; }
   .hero-project { min-height: 0; aspect-ratio: 1.12; }
   .section-heading { align-items: start; flex-direction: column; gap: 6px; margin-bottom: 17px; }
   .section { padding-block: 45px; }
-  .filters { gap: 6px; margin-bottom: 13px; }
-  .filters button { font-size: 13px; padding: 8px 12px; line-height: 1.3; }
+  .filters {
+    flex-wrap: nowrap;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: -6px -6px 7px;
+    padding: 6px;
+  }
+  .filters::-webkit-scrollbar { display: none; }
+  .filters button { flex: 0 0 auto; white-space: nowrap; font-size: 13px; padding: 8px 12px; line-height: 1.3; }
   .project-grid { gap: 12px; }
   .project-photo img { height: 200px; aspect-ratio: auto; }
   .project-content { padding: 13px; }

@@ -91,7 +91,7 @@ let activeProject;
 projectGrid.innerHTML = projects.map((project, index) => `
   <article class="project-card" data-type="${project.type}">
     <div class="project-photo">
-      <img src="assets/project-${index + 1}.jpg" alt="${project.name}" loading="lazy" decoding="async">
+      <img src="assets/project-${index + 1}.webp" alt="${project.name}" loading="lazy" decoding="async">
       <span class="photo-location">${icon('pin')} ${project.location}</span>
     </div>
     <div class="project-content">
@@ -157,7 +157,7 @@ projectGrid.addEventListener('click', event => {
   const project = projects[index];
   activeProject = project;
   const image = $('#dialog-image');
-  image.src = `assets/project-${index + 1}.jpg`;
+  image.src = `assets/project-${index + 1}.webp`;
   image.alt = project.name;
   $('#dialog-category').textContent = projectCategories[project.type];
   $('#dialog-reference').textContent = `Проект № ${String(index + 1).padStart(2, '0')} · ${project.location}`;
