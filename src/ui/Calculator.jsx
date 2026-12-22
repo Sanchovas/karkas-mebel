@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { productSnapshot, projectPath, useEstimateDraft } from '../data/project-flow';
+import { projectPath, useEstimateDraft } from '../data/project-flow';
 import { additionalOptions, calculateEstimate, depths, dimensionRules, facades, furnitureTypes,
   interiors, validDimension } from '../domain/estimate';
 import { formatRubles } from '../domain/format';
@@ -170,7 +170,7 @@ export default function Calculator({ product }) {
           {step < 3 && <button className="button" type="button" onClick={() => goTo(step + 1)}>Далее <Icon name="arrow" /></button>}
           {step === 3 && estimate && (
             <Link className="button" to={projectPath('/contacts', product)}
-              state={{ product: productSnapshot(product), configuration, calculation: { input, estimate } }}>
+              state={{ configuration, calculation: { input, estimate } }}>
               Оставить заявку <Icon name="arrow" />
             </Link>
           )}

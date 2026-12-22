@@ -1,10 +1,12 @@
 import { useId, useRef, useState } from 'react';
-import { demoRequests, requestTopics, testContact } from '../data/requests';
+import { requests } from '#data-adapter';
+import { requestTopics, testContact } from '../data/requests';
 import { additionalOptions, facades, furnitureTypes, interiors } from '../domain/estimate';
 import { formatRubles } from '../domain/format';
 import Icon from './Icon';
 
 export default function RequestForm({ context }) {
+  const serverMode = import.meta.env.MODE === 'server';
   const [topic, setTopic] = useState(context.calculation ? 'estimate' : '');
   const [result, setResult] = useState(null);
   const [pending, setPending] = useState(false);
@@ -24,10 +26,14 @@ export default function RequestForm({ context }) {
     setPending(true);
     setResult(null);
     try {
-      const receipt = await demoRequests.create({ version: 1, topic, contact: testContact, context });
+      const receipt = await requests.create({ version: 1, topic, contact: testContact, context });
       setResult({ receipt });
     } catch (error) {
-      setResult({ error: error.message || 'Не удалось создать демо-заявку. Повторите попытку.' });
+      setResult({
+        error: error.message || (serverMode
+          ? 'Не удалось сохранить заявку. Повторите попытку.'
+          : 'Не удалось создать демо-заявку. Повторите попытку.'),
+      });
     } finally {
       inFlight.current = false;
       setPending(false);
@@ -38,7 +44,11 @@ export default function RequestForm({ context }) {
     <div className="tool-layout request-layout">
       <form className="tool-controls" aria-describedby={id} onSubmit={submit}
         onChange={() => setResult(null)}>
-        <p id={id} className="tool-note">Заполните демо-заявку с тестовым контактом. Сообщения из этой формы никуда не отправляются.</p>
+        <p id={id} className="tool-note">
+          {serverMode
+            ? 'Заполните заявку с тестовым контактом. Это демонстрационный проект: заявка сохраняется на сервере и не отправляется менеджеру или внешнему получателю.'
+            : 'Заполните демо-заявку с тестовым контактом. Сообщения из этой формы никуда не отправляются.'}
+        </p>
         <label className="tool-field">
           Тема обращения
           <select required value={topic} onChange={(event) => setTopic(event.target.value)}>
@@ -52,11 +62,19 @@ export default function RequestForm({ context }) {
         </div>
         <div className="tool-actions">
           <button type="submit" className="button" disabled={pending || Boolean(result?.receipt)}>
-            {pending ? 'Проверяем заявку…' : 'Создать демо-заявку'} <Icon name="arrow" />
+            {pending
+              ? (serverMode ? 'Сохраняем заявку…' : 'Проверяем заявку…')
+              : (serverMode ? 'Сохранить заявку' : 'Создать демо-заявку')} <Icon name="arrow" />
           </button>
         </div>
         {result?.error && <p className="tool-error" role="alert">{result.error}</p>}
-        {result?.receipt && <p className="request-success" role="status">Демо-заявка {result.receipt.id} создана в текущем сеансе.</p>}
+        {result?.receipt && (
+          <p className="request-success" role="status">
+            {serverMode
+              ? `Заявка ${result.receipt.id} сохранена на сервере.`
+              : `Демо-заявка ${result.receipt.id} создана в текущем сеансе.`}
+          </p>
+        )}
       </form>
 
       <aside className="estimate-panel request-summary" aria-label="Данные заявки">

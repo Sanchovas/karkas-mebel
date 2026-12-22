@@ -1,21 +1,35 @@
 import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom';
-import { catalogPath, findProducts, readCatalogFilters, writeCatalogFilters } from '../domain/catalog';
+import { catalog } from '#data-adapter';
+import { useResource } from '../data/use-resource';
+import { catalogPath, readCatalogFilters, writeCatalogFilters } from '../domain/catalog';
 import { formatProductCount } from '../domain/format';
 import Breadcrumbs from '../ui/Breadcrumbs';
 import CatalogFilters from '../ui/CatalogFilters';
+import DataStatus from '../ui/DataStatus';
 import ProductCard from '../ui/ProductCard';
 import NotFoundPage from './NotFoundPage';
 
-export default function CatalogPage({ products, categories }) {
+function loadResults(search, signal) {
+  return catalog.listProducts(new URLSearchParams(search), signal);
+}
+
+export default function CatalogPage({ categories }) {
   const { category: categorySlug } = useParams();
-  const [params, setParams] = useSearchParams();
   const category = categories.find(({ slug }) => slug === categorySlug);
   if (categorySlug && !category) return <NotFoundPage />;
+  return <CatalogListing categories={categories} category={category} />;
+}
 
+function CatalogListing({ categories, category }) {
+  const [params, setParams] = useSearchParams();
   const filters = readCatalogFilters(params);
-  const results = findProducts(products, category, filters);
   const hasFilters = Boolean(filters.q || filters.material || filters.min || filters.max);
   const preservedSearch = writeCatalogFilters(filters).toString();
+  const query = new URLSearchParams(preservedSearch);
+  if (category) query.set('category', category.slug);
+  const resource = useResource(loadResults, query.toString());
+
+  const results = resource.data;
   const title = category?.name ?? 'Каталог мебели';
 
   function applyFilters(values) {
@@ -39,7 +53,7 @@ export default function CatalogPage({ products, categories }) {
         <CatalogFilters {...filters} hasFilters={hasFilters} onApply={applyFilters} resetTo="/catalog" />
         <section className="catalog-results" aria-label="Результаты поиска">
           <div className="results-bar">
-            <p role="status">{formatProductCount(results.length)}</p>
+            <p role="status">{results && formatProductCount(results.length)}</p>
             <label>
               <span>Сортировка</span>
               <select value={filters.sort} onChange={(event) => applyFilters({ sort: event.target.value })}>
@@ -49,7 +63,7 @@ export default function CatalogPage({ products, categories }) {
               </select>
             </label>
           </div>
-          {results.length ? (
+          {!results ? <DataStatus resource={resource} /> : results.length ? (
             <div className="product-grid catalog-grid">
               {results.map((product) => <ProductCard key={product.id} product={product} />)}
             </div>

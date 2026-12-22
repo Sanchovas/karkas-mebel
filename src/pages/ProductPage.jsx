@@ -1,20 +1,30 @@
 import { Link, useParams } from 'react-router-dom';
-import { productSnapshot, projectPath } from '../data/project-flow';
+import { catalog } from '#data-adapter';
+import { projectPath } from '../data/project-flow';
+import { useResource } from '../data/use-resource';
 import { catalogPath } from '../domain/catalog';
 import { formatRubles } from '../domain/format';
 import Breadcrumbs from '../ui/Breadcrumbs';
+import DataStatus from '../ui/DataStatus';
 import FavoriteButton from '../ui/FavoriteButton';
 import ProductCard from '../ui/ProductCard';
 import ProductGallery from '../ui/ProductGallery';
 import NotFoundPage from './NotFoundPage';
 
-export default function ProductPage({ products, categories }) {
+async function loadProduct(slug, signal) {
+  const product = await catalog.getProduct(slug, signal);
+  const related = product ? await catalog.listRelated(slug, signal) : [];
+  return { product, related };
+}
+
+export default function ProductPage({ categories }) {
   const { slug } = useParams();
-  const product = products.find((item) => item.slug === slug);
+  const resource = useResource(loadProduct, slug);
+  if (!resource.data) return <div className="container listing-page"><DataStatus resource={resource} /></div>;
+  const { product, related } = resource.data;
   if (!product) return <NotFoundPage />;
 
   const category = categories.find(({ id }) => id === product.categoryId);
-  const related = products.filter(({ id, categoryId }) => id !== product.id && categoryId === product.categoryId).slice(0, 3);
   const trail = [{ to: '/catalog', label: 'Каталог' }];
   if (category) trail.push({ to: catalogPath(category), label: category.name });
 
@@ -32,8 +42,7 @@ export default function ProductPage({ products, categories }) {
           </div>
           <div className="product-actions">
             <Link className="button" to={projectPath('/calculator', product)}>Рассчитать стоимость</Link>
-            <Link className="tool-secondary" to={projectPath('/contacts', product)}
-              state={{ product: productSnapshot(product) }}>Оставить заявку</Link>
+            <Link className="tool-secondary" to={projectPath('/contacts', product)}>Оставить заявку</Link>
             <FavoriteButton product={product} showLabel />
           </div>
           <section aria-labelledby="product-specifications">

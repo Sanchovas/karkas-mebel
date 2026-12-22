@@ -17,8 +17,14 @@
  * @property {ProductImage[]} images Отсортированы, обложка первая
  *
  * @typedef {object} CatalogReader
- * @property {() => Promise<Category[]>} listCategories
- * @property {() => Promise<Product[]>} listProducts Публичные изделия
+ * @property {(signal?: AbortSignal) => Promise<Category[]>} listCategories
+ * @property {(params?: URLSearchParams, signal?: AbortSignal) => Promise<Product[]>} listProducts
+ * @property {(slug: string, signal?: AbortSignal) => Promise<Product | null>} getProduct
+ * @property {(slug: string, signal?: AbortSignal) => Promise<Product[]>} listRelated
  */
 
-export {};
+export function productSnapshot(product) {
+  if (!product) return null;
+  const { id, slug, name, dimensions, materialCodes, specifications } = product;
+  return { id, slug, name, dimensions, materialCodes, specifications };
+}

@@ -22,7 +22,7 @@ const steps = [
 ];
 
 export default function HomePage({ categories, products }) {
-  const featuredProducts = products.filter(({ id }) => featuredIds.includes(id));
+  const featuredProducts = featuredIds.map((id) => products.find((product) => product.id === id)).filter(Boolean);
 
   return (
     <>
@@ -56,6 +56,7 @@ export default function HomePage({ categories, products }) {
             </li>
           ))}
         </ul>
+        {!categories.length && <p>Категорий пока нет.</p>}
       </section>
 
       <section className="container section product-section" aria-labelledby="products">
@@ -66,6 +67,7 @@ export default function HomePage({ categories, products }) {
         <div className="product-grid">
           {featuredProducts.map((product) => <ProductCard key={product.id} product={product} />)}
         </div>
+        {!featuredProducts.length && <p>Изделий в подборке пока нет.</p>}
         <Link className="button home-catalog-link" to="/catalog">Смотреть весь каталог <Icon name="arrow" /></Link>
       </section>
 

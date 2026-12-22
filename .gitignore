@@ -2,3 +2,13 @@ node_modules/
 dist/
 dist-server/
 *.local
+var/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+.env
+.env.*
+!.env.example

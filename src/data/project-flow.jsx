@@ -42,12 +42,6 @@ export function useEstimateDraft(product) {
   return [drafts[product?.id ?? 'custom'] ?? initialDraft(product), (update) => updateDraft(product, update)];
 }
 
-export function productSnapshot(product) {
-  if (!product) return null;
-  const { id, slug, name, dimensions, materialCodes, specifications } = product;
-  return { id, slug, name, dimensions, materialCodes, specifications };
-}
-
 export function projectPath(path, product) {
   return product ? `${path}?product=${encodeURIComponent(product.slug)}` : path;
 }

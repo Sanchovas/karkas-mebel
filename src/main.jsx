@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, HashRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Route, Routes, useSearchParams } from 'react-router-dom';
 import '@fontsource-variable/manrope';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -8,7 +8,8 @@ import './styles/site.css';
 import './styles/home.css';
 import './styles/catalog.css';
 import './styles/project-tools.css';
-import { seedCatalog } from './data/demo-catalog';
+import { catalog } from '#data-adapter';
+import { useResource } from './data/use-resource';
 import { FavoritesProvider } from './data/favorites';
 import { ProjectFlowProvider } from './data/project-flow';
 import CatalogPage from './pages/CatalogPage';
@@ -18,34 +19,68 @@ import NotFoundPage from './pages/NotFoundPage';
 import ProductPage from './pages/ProductPage';
 import { CalculatorPage, ConfiguratorPage, ContactsPage } from './pages/ProjectPages';
 import SiteLayout from './ui/SiteLayout';
+import DataStatus from './ui/DataStatus';
 
 const Router = import.meta.env.MODE === 'server' ? BrowserRouter : HashRouter;
-const [categories, records] = await Promise.all([
-  seedCatalog.listCategories(),
-  seedCatalog.listProducts(),
-]);
-const products = records.filter(({ visible }) => visible);
-const catalog = { categories, products };
+
+async function loadCatalog(_key, signal) {
+  const [categories, products] = await Promise.all([
+    catalog.listCategories(signal), catalog.listProducts(undefined, signal),
+  ]);
+  return { categories, products };
+}
+
+function CatalogContent({ resource, children }) {
+  if (resource.data) return children(resource.data);
+  return <div className="container listing-page"><DataStatus resource={resource} /></div>;
+}
+
+function ProjectContent({ resource, Page }) {
+  const [params] = useSearchParams();
+  const slug = params.get('product');
+  if (!slug) return <Page />;
+  return (
+    <CatalogContent resource={resource}>
+      {({ products }) => {
+        const product = products.find((item) => item.slug === slug);
+        return product ? <Page product={product} /> : <NotFoundPage />;
+      }}
+    </CatalogContent>
+  );
+}
+
+function App() {
+  const resource = useResource(loadCatalog);
+  return (
+    <FavoritesProvider products={resource.data?.products}>
+      <ProjectFlowProvider>
+        <Routes>
+          <Route element={<SiteLayout />}>
+            <Route index element={<CatalogContent resource={resource}>{(data) => <HomePage {...data} />}</CatalogContent>} />
+            <Route path="catalog/:category?" element={<CatalogContent resource={resource}>
+              {({ categories }) => <CatalogPage categories={categories} />}
+            </CatalogContent>} />
+            <Route path="product/:slug" element={<CatalogContent resource={resource}>
+              {({ categories }) => <ProductPage categories={categories} />}
+            </CatalogContent>} />
+            <Route path="favorites" element={<CatalogContent resource={resource}>
+              {({ products }) => <FavoritesPage products={products} />}
+            </CatalogContent>} />
+            <Route path="configurator" element={<ConfiguratorPage />} />
+            <Route path="calculator" element={<ProjectContent resource={resource} Page={CalculatorPage} />} />
+            <Route path="contacts" element={<ProjectContent resource={resource} Page={ContactsPage} />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Route>
+        </Routes>
+      </ProjectFlowProvider>
+    </FavoritesProvider>
+  );
+}
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <Router>
-      <FavoritesProvider products={products}>
-        <ProjectFlowProvider>
-          <Routes>
-            <Route element={<SiteLayout />}>
-              <Route index element={<HomePage {...catalog} />} />
-              <Route path="catalog/:category?" element={<CatalogPage {...catalog} />} />
-              <Route path="product/:slug" element={<ProductPage {...catalog} />} />
-              <Route path="favorites" element={<FavoritesPage products={products} />} />
-              <Route path="configurator" element={<ConfiguratorPage />} />
-              <Route path="calculator" element={<CalculatorPage products={products} />} />
-              <Route path="contacts" element={<ContactsPage products={products} />} />
-              <Route path="*" element={<NotFoundPage />} />
-            </Route>
-          </Routes>
-        </ProjectFlowProvider>
-      </FavoritesProvider>
+      <App />
     </Router>
   </React.StrictMode>,
 );

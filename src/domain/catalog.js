@@ -4,6 +4,16 @@ export const materials = {
   glass: 'Стекло',
 };
 
+export const isSlug = (value) => typeof value === 'string' && value.length <= 120 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value);
+
+export class CatalogQueryError extends Error {
+  constructor(code, message) {
+    super(message);
+    this.name = 'CatalogQueryError';
+    this.code = code;
+  }
+}
+
 const sorts = {
   newest: (first, second) => Date.parse(second.createdAt) - Date.parse(first.createdAt),
   'price-asc': (first, second) => first.priceFrom - second.priceFrom,
@@ -40,6 +50,52 @@ export function writeCatalogFilters(filters) {
     if (value && !(key === 'sort' && value === 'newest')) params.set(key, value);
   }
   return params;
+}
+
+const catalogQueryKeys = new Set(['category', 'q', 'material', 'min', 'max', 'sort']);
+const invalidFilters = () => new CatalogQueryError('invalid_filters', 'Проверьте параметры поиска и фильтрации.');
+
+function strictPriceParameter(params, key) {
+  if (!params.has(key)) return '';
+  const value = params.get(key);
+  if (!/^\d+$/.test(value)) throw invalidFilters();
+  const number = Number(value);
+  if (!Number.isSafeInteger(number)) throw invalidFilters();
+  return String(number);
+}
+
+export function parseCatalogQuery(params = new URLSearchParams()) {
+  for (const key of new Set(params.keys())) {
+    if (!catalogQueryKeys.has(key) || params.getAll(key).length !== 1) throw invalidFilters();
+  }
+  const category = params.has('category') ? params.get('category') : undefined;
+  if (category !== undefined && !isSlug(category)) throw invalidFilters();
+  const q = params.has('q') ? params.get('q') : '';
+  if (q.length > 120) throw invalidFilters();
+  const material = params.has('material') ? params.get('material') : '';
+  if (params.has('material') && !Object.hasOwn(materials, material)) throw invalidFilters();
+  const min = strictPriceParameter(params, 'min');
+  const max = strictPriceParameter(params, 'max');
+  if (min && max && Number(min) > Number(max)) throw invalidFilters();
+  const sort = params.has('sort') ? params.get('sort') : 'newest';
+  if (params.has('sort') && !Object.hasOwn(sorts, sort)) throw invalidFilters();
+  return {
+    category,
+    filters: {
+      q: q.trim().slice(0, 120),
+      material: material || '',
+      min,
+      max,
+      sort,
+    },
+  };
+}
+
+export function queryCatalog(products, categories, params = new URLSearchParams()) {
+  const { category: categorySlug, filters } = parseCatalogQuery(params);
+  const category = categorySlug ? categories.find((item) => item.slug === categorySlug) : undefined;
+  if (categorySlug && !category) throw new CatalogQueryError('not_found', 'Ресурс не найден.');
+  return findProducts(products, category, filters);
 }
 
 function normalizeText(text) {

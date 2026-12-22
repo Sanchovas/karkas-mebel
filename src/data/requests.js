@@ -16,7 +16,7 @@ import { calculateEstimate, isConfiguration } from '../domain/estimate.js';
  * @property {'measurement' | 'estimate' | 'project'} topic
  * @property {{kind: 'test', id: string}} contact
  * @property {RequestContext} context
- * @typedef {{id: string, createdAt: string, mode: 'demo'}} RequestReceipt
+ * @typedef {{id: string, createdAt: string, mode: 'demo' | 'server'}} RequestReceipt
  * @typedef {{create: (request: RequestInput) => Promise<RequestReceipt>}} RequestWriter
  */
 
