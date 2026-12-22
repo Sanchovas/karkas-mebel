@@ -1,4 +1,14 @@
-.site-header { border-block-end: var(--border); }
+:root { --header-height: 5.25rem; }
+
+html { scroll-padding-block-start: calc(var(--header-height) + 1px); }
+
+.site-header {
+  position: sticky;
+  z-index: 1;
+  inset-block-start: 0;
+  border-block-end: var(--border);
+  background: var(--color-paper);
+}
 
 .header-inner,
 .footer-inner {
@@ -8,7 +18,37 @@
   gap: var(--space-6);
 }
 
-.header-inner { min-block-size: 5.25rem; }
+.header-inner {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  min-block-size: var(--header-height);
+}
+
+.header-controls {
+  display: flex;
+  justify-self: end;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.header-favorites {
+  display: inline-flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+  border: var(--border);
+  border-radius: var(--radius-control);
+  color: var(--color-brand);
+  font-size: var(--font-small);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+}
+
+.header-favorites:hover,
+.header-favorites[aria-current="page"] { background: var(--color-soft); }
+.header-favorites svg { inline-size: 1.125rem; block-size: 1.125rem; }
 
 .brand {
   display: inline-flex;
@@ -50,6 +90,7 @@
 }
 
 .header-nav a:hover,
+.header-nav a[aria-current="page"],
 .footer-inner nav a:hover { text-decoration: underline; }
 
 .header-about,
@@ -91,7 +132,7 @@
 .button-light:focus-visible { outline-color: var(--color-white); }
 
 .skip-link {
-  position: absolute;
+  position: fixed;
   z-index: 3;
   inset: var(--space-3) auto auto var(--gutter);
   padding: var(--space-3) var(--space-5);
@@ -119,9 +160,9 @@
 .not-found { padding-block: var(--section-space); }
 .not-found .button { margin-block-start: var(--space-6); }
 
-@media (max-width: 53.75rem) {
-  .site-header { position: relative; z-index: 1; }
-  .header-inner { min-block-size: 4.25rem; }
+@media (max-width: 59rem) {
+  :root { --header-height: 4.25rem; }
+  .header-inner { grid-template-columns: auto 1fr; }
   .menu-toggle { display: inline-flex; cursor: pointer; font-size: var(--font-small); font-weight: var(--weight-bold); }
 
   .header-nav {
@@ -148,6 +189,10 @@
 
   .header-nav .header-about { margin-block-start: var(--space-2); }
   .footer-inner { flex-wrap: wrap; }
+}
+
+@media (max-width: 22rem) {
+  .menu-toggle span { display: none; }
 }
 
 @media (max-width: 32rem) {

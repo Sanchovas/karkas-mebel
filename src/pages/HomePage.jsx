@@ -1,8 +1,10 @@
 import heroImage from '../../assets/share-preview.webp';
-import wardrobeSection from '../../assets/wardrobe-cutaway.svg?no-inline';
-import { formatRubles } from '../domain/format';
-import HomeLink from '../ui/HomeLink';
+import { Link } from 'react-router-dom';
+import { catalogPath } from '../domain/catalog';
+import Calculator from '../ui/Calculator';
+import Configurator from '../ui/Configurator';
 import Icon from '../ui/Icon';
+import ProductCard from '../ui/ProductCard';
 
 const categoryIcons = {
   'category-built': 'built',
@@ -31,7 +33,7 @@ export default function HomePage({ categories, products }) {
           <p className="hero-intro">
             Встроенные шкафы, гардеробные и системы хранения, спроектированные под ваше пространство.
           </p>
-          <HomeLink className="button" section="products">Смотреть изделия <Icon name="arrow" /></HomeLink>
+          <Link className="button" to="/catalog">Смотреть изделия <Icon name="arrow" /></Link>
           <p className="hero-note">Демонстрационный сайт мебельной мастерской</p>
         </div>
         <figure className="hero-figure">
@@ -46,11 +48,11 @@ export default function HomePage({ categories, products }) {
         <ul className="categories">
           {categories.map((category) => (
             <li key={category.id}>
-              <HomeLink className="category-link" section={category.slug}>
+              <Link className="category-link" to={catalogPath(category)}>
                 <span className="category-icon"><Icon name={categoryIcons[category.id]} /></span>
                 <span>{category.name}</span>
                 <Icon name="arrow" />
-              </HomeLink>
+              </Link>
             </li>
           ))}
         </ul>
@@ -62,43 +64,30 @@ export default function HomePage({ categories, products }) {
           <p>Примеры компоновки, материалов и стоимости для трёх типов мебели.</p>
         </div>
         <div className="product-grid">
-          {featuredProducts.map((product) => {
-            const category = categories.find(({ id }) => id === product.categoryId);
-            const image = product.images[0];
-            return (
-              <article className="product-card" id={category.slug} key={product.id} tabIndex={-1}>
-                <img src={image.src} alt={image.alt} width={image.width} height={image.height}
-                  loading="lazy" decoding="async" />
-                <div className="product-details">
-                  <h3>{product.name}</h3>
-                  <p>{product.description}</p>
-                  <span className="product-price">от {formatRubles(product.priceFrom)}</span>
-                </div>
-              </article>
-            );
-          })}
+          {featuredProducts.map((product) => <ProductCard key={product.id} product={product} />)}
         </div>
+        <Link className="button home-catalog-link" to="/catalog">Смотреть весь каталог <Icon name="arrow" /></Link>
       </section>
 
       <section className="design-section" aria-labelledby="design">
-        <div className="container design-inner">
-          <div className="design-copy">
-            <p className="eyebrow">Индивидуальное проектирование</p>
-            <h2 id="design" tabIndex={-1}>Снаружи и внутри —<br className="design-break" /> под вашу задачу</h2>
-            <p>Одна и та же ниша может стать шкафом для одежды, местом для бытовых вещей или системой хранения для всей семьи.</p>
-            <dl className="design-options">
-              <div><dt>Габариты</dt><dd>Ширина, высота и глубина под размеры помещения.</dd></div>
-              <div><dt>Фасады</dt><dd>Древесные декоры, эмаль или тонированное стекло.</dd></div>
-              <div><dt>Наполнение</dt><dd>Полки, штанги, ящики и подсветка.</dd></div>
-            </dl>
-            <p className="design-note">В конфигураторе можно будет примерить сочетания на схеме.</p>
+        <div className="container">
+          <div className="section-heading">
+            <div className="design-heading">
+              <p className="eyebrow">Индивидуальное проектирование</p>
+              <h2 id="design" tabIndex={-1}>Снаружи и внутри —<br /> под вашу задачу</h2>
+            </div>
+            <p>Выберите тип мебели, материал и наполнение, чтобы посмотреть сочетание на схеме.</p>
           </div>
-          <figure className="design-drawing">
-            <img src={wardrobeSection} width="302" height="287"
-              alt="Разрез шкафа: деревянный фасад, штанга, полки и выдвижные ящики" loading="lazy" decoding="async" />
-            <figcaption>Схема наполнения шкафа</figcaption>
-          </figure>
+          <Configurator calculatorTo="/#calculate" />
         </div>
+      </section>
+
+      <section className="container section" aria-labelledby="calculate">
+        <div className="section-heading">
+          <h2 id="calculate" tabIndex={-1}>Калькулятор стоимости</h2>
+          <p>Укажите размеры и комплектацию, чтобы увидеть предварительную смету.</p>
+        </div>
+        <Calculator />
       </section>
 
       <section className="container section process-section" aria-labelledby="process">
@@ -117,12 +106,15 @@ export default function HomePage({ categories, products }) {
       <section className="contact-section" aria-labelledby="contact">
         <div className="container contact-inner">
           <div>
-            <h2 id="contact" tabIndex={-1}>Нужен сайт для вашей мастерской?</h2>
-            <p>Этот проект демонстрирует подход к сайтам для мебельного бизнеса. Разработку можно обсудить с автором.</p>
+            <h2 id="contact" tabIndex={-1}>Обсудить проект мебели</h2>
+            <p>Попробуйте оформить демо-заявку. Разработку такого сайта можно обсудить с автором проекта.</p>
           </div>
-          <a className="button button-light" href="https://t.me/Moryganov" target="_blank" rel="noopener noreferrer">
-            Написать разработчику <Icon name="external" />
-          </a>
+          <div className="contact-actions">
+            <Link className="button button-light" to="/contacts">Оставить заявку <Icon name="arrow" /></Link>
+            <a href="https://t.me/Moryganov" target="_blank" rel="noopener noreferrer">
+              Написать разработчику <Icon name="external" />
+            </a>
+          </div>
         </div>
       </section>
     </>
