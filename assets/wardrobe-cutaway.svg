@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="52 30 302 287">
+  <title>Шкаф в разрезе</title>
+  <defs>
+    <linearGradient id="wardrobe-oak" x2="1" y2="0"><stop stop-color="#bb895e"/><stop offset=".48" stop-color="#e4b587"/><stop offset="1" stop-color="#ac784f"/></linearGradient>
+    <pattern id="wardrobe-grain" patternUnits="userSpaceOnUse" width="37" height="254"><rect width="37" height="254" fill="url(#wardrobe-oak)"/><path d="M2 0q7 31 4 66t2 69q7 49 1 119M17 0q-4 50 1 100t-2 154M29 0q6 47 1 89t1 165m-9-92q8-27 4-41t-4 41Z" stroke="#744821" stroke-opacity=".28" stroke-width=".8" fill="none"/></pattern>
+    <linearGradient id="wardrobe-back" x2="0" y2="1"><stop stop-color="#a28d71"/><stop offset="1" stop-color="#c5b194"/></linearGradient>
+    <radialGradient id="wardrobe-shadow"><stop stop-color="#3f352a" stop-opacity=".38"/><stop offset="1" stop-color="#3f352a" stop-opacity="0"/></radialGradient>
+    <rect id="wardrobe-shelf" x="195" width="126" height="5" rx="1" fill="#e9d8bd" stroke="#77634c" stroke-width="1"/>
+    <path id="wardrobe-hanger" d="M-3 4a3 3 0 1 1 5 2.2Q0 8 0 10v3m0 0 14 9h-28Z" fill="none" stroke="#faf0db" stroke-width="1.8"/>
+    <g id="wardrobe-drawer">
+      <rect x="195" width="126" height="27" rx="1" fill="#d9c5a6" stroke="#77634c" stroke-width="1"/>
+      <path d="M247 13.5h22" stroke="#594d40" stroke-width="2.5"/>
+    </g>
+  </defs>
+  <ellipse cx="211" cy="308" rx="162" ry="19" fill="url(#wardrobe-shadow)"/>
+  <rect x="71" y="42" width="269" height="264" rx="2" fill="#9c8b75" stroke="#75634e" stroke-width="1"/>
+  <rect x="65" y="48" width="269" height="254" rx="2" fill="#d8c8b2" stroke="#6f5e4a" stroke-width="1.5"/>
+  <rect x="190" y="56" width="136" height="238" fill="url(#wardrobe-back)" stroke="#77634c" stroke-width="1"/>
+  <path d="M195 57v236m126-236v236" stroke="#806d55" stroke-width="1" opacity=".55"/>
+  <use href="#wardrobe-shelf" y="83"/>
+  <use href="#wardrobe-shelf" y="211"/>
+  <g>
+    <rect x="201" y="124" width="114" height="5" rx="2.5" fill="#f3e8d4" stroke="#76634f" stroke-width="1"/>
+    <use href="#wardrobe-hanger" x="222" y="125"/>
+    <use href="#wardrobe-hanger" x="258" y="125"/>
+    <use href="#wardrobe-hanger" x="294" y="125"/>
+  </g>
+  <g>
+    <path d="M195 185h7m112 0h7m-126 11h7m112 0h7" stroke="#74624d" stroke-width="2"/>
+    <rect x="202" y="177" width="112" height="25" rx="2" fill="#a59074" stroke="#f3e8d4" stroke-width="2"/>
+    <path d="M211 183h94m-94 6.5h94m-94 6.5h94" stroke="#f3e8d4" stroke-width="1.7"/>
+    <use href="#wardrobe-drawer" y="224"/>
+    <use href="#wardrobe-drawer" y="258"/>
+  </g>
+  <rect fill="url(#wardrobe-grain)" x="73" y="56" width="110" height="238" rx="1" stroke="#77634c" stroke-width="1"/>
+  <path d="M169 156v38" stroke="#433d33" stroke-width="4"/>
+  <path d="M170 156v38" stroke="#e4d9c8" stroke-width="1"/>
+</svg>

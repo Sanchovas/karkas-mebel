@@ -1,0 +1,159 @@
+.site-header { border-block-end: var(--border); }
+
+.header-inner,
+.footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-6);
+}
+
+.header-inner { min-block-size: 5.25rem; }
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--color-ink);
+  font-size: clamp(0.875rem, 1.35vw, 1.125rem);
+  font-weight: 800;
+  letter-spacing: -0.045em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.brand-mark {
+  display: grid;
+  inline-size: 2.5rem;
+  block-size: 2.5rem;
+  place-items: center;
+  border-radius: var(--radius-control);
+  background: var(--color-brand);
+  color: var(--color-white);
+}
+
+.brand-mark svg { inline-size: 1.4375rem; block-size: 1.4375rem; }
+.brand-divider { color: var(--color-brand); }
+
+.header-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(var(--space-4), 2.45vw, var(--space-10));
+}
+
+.header-nav a,
+.footer-inner nav a {
+  font-size: 0.875rem;
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+  text-underline-offset: 0.3em;
+}
+
+.header-nav a:hover,
+.footer-inner nav a:hover { text-decoration: underline; }
+
+.header-about,
+.menu-toggle {
+  display: inline-flex;
+  min-block-size: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-4);
+  border: var(--border);
+  border-radius: var(--radius-control);
+  color: var(--color-brand);
+  background: transparent;
+}
+
+.header-about svg { inline-size: 1rem; block-size: 1rem; }
+.menu-toggle { display: none; }
+
+.button {
+  display: inline-flex;
+  min-block-size: 3.375rem;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: var(--color-brand);
+  color: var(--color-white);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+  transition: background-color var(--duration-fast) var(--ease-standard);
+}
+
+.button:hover { background: var(--color-brand-hover); }
+.button-light { background: var(--color-paper); color: var(--color-brand); }
+.button-light:hover { background: var(--color-soft); }
+.button-light:focus-visible { outline-color: var(--color-white); }
+
+.skip-link {
+  position: absolute;
+  z-index: 3;
+  inset: var(--space-3) auto auto var(--gutter);
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-control);
+  background: var(--color-white);
+  color: var(--color-brand);
+  transform: translateY(calc(-100% - var(--space-6)));
+}
+
+.skip-link:focus { transform: none; }
+
+.site-footer { padding-block: var(--space-8); }
+
+.footer-inner nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+
+.footer-inner p {
+  color: var(--color-muted);
+  font-size: var(--font-small);
+}
+
+.not-found { padding-block: var(--section-space); }
+.not-found .button { margin-block-start: var(--space-6); }
+
+@media (max-width: 53.75rem) {
+  .site-header { position: relative; z-index: 1; }
+  .header-inner { min-block-size: 4.25rem; }
+  .menu-toggle { display: inline-flex; cursor: pointer; font-size: var(--font-small); font-weight: var(--weight-bold); }
+
+  .header-nav {
+    display: none;
+    position: absolute;
+    inset: 100% 0 auto;
+    gap: 0;
+    padding: var(--space-2) var(--gutter) var(--space-4);
+    border-block-end: var(--border);
+    background: var(--color-paper);
+    box-shadow: var(--shadow-menu);
+  }
+
+  .header-nav[data-open="true"] { display: grid; }
+
+  .header-nav a {
+    display: flex;
+    min-block-size: 2.75rem;
+    align-items: center;
+    justify-content: space-between;
+    padding-inline: var(--space-3);
+    border-block-end: var(--border);
+  }
+
+  .header-nav .header-about { margin-block-start: var(--space-2); }
+  .footer-inner { flex-wrap: wrap; }
+}
+
+@media (max-width: 32rem) {
+  .header-inner { gap: var(--space-2); }
+  .brand { gap: var(--space-2); }
+  .brand-mark { inline-size: 2.125rem; block-size: 2.125rem; }
+  .menu-toggle { padding-inline: var(--space-3); }
+  .footer-inner { flex-direction: column; align-items: start; gap: var(--space-4); }
+}

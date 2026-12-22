@@ -1,0 +1,24 @@
+{
+  "name": "karkas-mebel",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode demo",
+    "dev:server": "vite --mode server",
+    "build": "vite build --mode demo",
+    "build:server": "vite build --mode server",
+    "preview": "vite preview --mode demo",
+    "preview:server": "vite preview --mode server"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "^5.2.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "react-router-dom": "^7.9.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.1.1",
+    "vite": "^7.2.2"
+  }
+}
