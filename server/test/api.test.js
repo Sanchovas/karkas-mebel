@@ -31,7 +31,7 @@ test('migration and seed are replay-safe and preserve edits and removals', async
   const f = await fixture(t);
   const count = (table) => f.db.prepare(`SELECT count(*) AS total FROM ${table}`).get().total;
   initializeDatabase(f.db);
-  assert.equal(count('schema_migrations'), 2);
+  assert.equal(count('schema_migrations'), 3);
   assert.equal(count('seed_runs'), 1);
   assert.equal(count('categories'), 3);
   assert.equal(count('products'), 6);
@@ -96,7 +96,7 @@ test('migration 002 upgrades a database initialized with only migration 001', as
   try {
     const migrations = upgraded.prepare('SELECT filename FROM schema_migrations ORDER BY filename').all()
       .map(({ filename }) => filename);
-    assert.deepEqual(migrations, ['001-initial.sql', '002-updated-at-triggers.sql']);
+    assert.deepEqual(migrations, ['001-initial.sql', '002-updated-at-triggers.sql', '003-admin-auth.sql']);
     const before = upgraded.prepare('SELECT name, created_at FROM categories WHERE id = ?').get('legacy-category');
     assert.equal(before.name, 'Старая категория');
     upgraded.prepare('UPDATE categories SET updated_at = ? WHERE id = ?')

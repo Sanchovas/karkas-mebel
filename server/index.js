@@ -2,9 +2,12 @@ import { createApp } from './app.js';
 import { readConfig } from './config.js';
 import { openDatabase } from './db/database.js';
 
-const { host, port, databasePath } = readConfig();
+const { host, port, databasePath, cookieSecure, appOrigin } = readConfig();
 const db = openDatabase(databasePath);
-const app = createApp(db, process.argv.includes('--api-only') ? { frontend: null } : undefined);
+const app = createApp(db, {
+  ...(process.argv.includes('--api-only') ? { frontend: null } : {}),
+  auth: { cookieSecure, appOrigin },
+});
 const server = app.listen(port, host, () => {
   console.log(`KARKAS listening at http://${host}:${port}`);
 });

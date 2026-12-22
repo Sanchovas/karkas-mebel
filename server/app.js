@@ -1,21 +1,28 @@
 import { join } from 'node:path';
 import express from 'express';
-import { assetDirectory, frontendDirectory } from './config.js';
+import { assetDirectory, defaultPort, frontendDirectory } from './config.js';
+import { adminRepository } from './db/admins.js';
 import { catalogRepository } from './db/catalog.js';
 import { requestRepository } from './db/requests.js';
 import { errorResponse, notFound } from './errors.js';
+import { adminRouter } from './routes/admin.js';
 import { apiRouter } from './routes/api.js';
 import { catalogService } from './services/catalog.js';
+import { createAuthService } from './services/auth.js';
 import { requestService } from './services/requests.js';
 
-export function createApp(db, { frontend = frontendDirectory } = {}) {
+export function createApp(db, { frontend = frontendDirectory, auth = {} } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use((_req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');
     next();
   });
+  const defaultAppOrigin = `http://127.0.0.1:${defaultPort}`;
+  const { cookieSecure = true, appOrigin = defaultAppOrigin, ...authOptions } = auth;
+  const authService = createAuthService({ repository: adminRepository(db), ...authOptions });
   const catalog = catalogRepository(db);
+  app.use('/api/admin', adminRouter(authService, { cookieSecure, appOrigin }));
   app.use('/api', apiRouter(catalogService(catalog), requestService(requestRepository(db), catalog)));
   app.use('/catalog-images', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');

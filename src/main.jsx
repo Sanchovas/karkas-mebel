@@ -8,8 +8,10 @@ import './styles/site.css';
 import './styles/home.css';
 import './styles/catalog.css';
 import './styles/project-tools.css';
+import './styles/admin.css';
 import { catalog } from '#data-adapter';
 import { useResource } from './data/use-resource';
+import { AuthProvider } from './data/auth';
 import { FavoritesProvider } from './data/favorites';
 import { ProjectFlowProvider } from './data/project-flow';
 import CatalogPage from './pages/CatalogPage';
@@ -17,7 +19,11 @@ import FavoritesPage from './pages/FavoritesPage';
 import HomePage from './pages/HomePage';
 import NotFoundPage from './pages/NotFoundPage';
 import ProductPage from './pages/ProductPage';
+import AdminLoginPage from './pages/AdminLoginPage';
+import AdminPage from './pages/AdminPage';
 import { CalculatorPage, ConfiguratorPage, ContactsPage } from './pages/ProjectPages';
+import AdminLayout from './ui/AdminLayout';
+import RequireAdmin from './ui/RequireAdmin';
 import SiteLayout from './ui/SiteLayout';
 import DataStatus from './ui/DataStatus';
 
@@ -71,6 +77,10 @@ function App() {
             <Route path="contacts" element={<ProjectContent resource={resource} Page={ContactsPage} />} />
             <Route path="*" element={<NotFoundPage />} />
           </Route>
+          <Route path="admin" element={<AdminLayout />}>
+            <Route path="login" element={<AdminLoginPage />} />
+            <Route index element={<RequireAdmin><AdminPage /></RequireAdmin>} />
+          </Route>
         </Routes>
       </ProjectFlowProvider>
     </FavoritesProvider>
@@ -80,7 +90,9 @@ function App() {
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <Router>
-      <App />
+      <AuthProvider>
+        <App />
+      </AuthProvider>
     </Router>
   </React.StrictMode>,
 );

@@ -5,6 +5,7 @@ import { categories, products } from '../../src/data/catalog-seed.js';
 import { storedFavoriteIds, toggleFavoriteId, visibleFavoriteIds } from '../../src/data/favorites-storage.js';
 import { testContact } from '../../src/data/requests.js';
 import { CatalogQueryError, queryCatalog } from '../../src/domain/catalog.js';
+import { adminLoginPath, safeAdminRedirect, validateLoginForm } from '../../src/domain/admin.js';
 import { defaultConfiguration } from '../../src/domain/estimate.js';
 
 const published = products.filter(({ visible }) => visible);
@@ -63,6 +64,33 @@ test('server request adapter rejects missing context and accepts requests withou
   assert.equal(configured.id, 'server-id');
   assert.deepEqual(calls[1].body.context, { product: null, configuration: defaultConfiguration });
   assert.equal('calculation' in calls[1].body.context, false);
+});
+
+test('admin redirects stay inside /admin and client login validation matches server boundaries', () => {
+  assert.equal(safeAdminRedirect('/admin'), '/admin');
+  assert.equal(safeAdminRedirect('/admin/users?tab=1#top'), '/admin/users?tab=1#top');
+  for (const unsafe of [
+    null, '', 'https://evil.example/admin', '//evil.example/admin', '/catalog',
+    '/admin/login', '/admin/login/', '/admin/LOGIN', '/admin/Login/users',
+    '/admin/../catalog', '/admin\\evil', '/adminfoo', '/admin%0a', 'javascript:alert(1)',
+  ]) {
+    assert.equal(safeAdminRedirect(unsafe), '/admin', String(unsafe));
+  }
+  assert.equal(safeAdminRedirect('/admin/login-history'), '/admin/login-history');
+  assert.equal(adminLoginPath('/admin'), '/admin/login');
+  assert.equal(adminLoginPath('/admin?tab=1'), `/admin/login?next=${encodeURIComponent('/admin?tab=1')}`);
+  assert.equal(adminLoginPath('https://evil.example/admin'), '/admin/login');
+
+  assert.deepEqual(validateLoginForm({ email: '  Admin@Example.Invalid ', password: 'длинный пароль' }).errors, {});
+  assert.deepEqual(
+    validateLoginForm({ email: '  Admin@Example.Invalid ', password: 'длинный пароль' }).values,
+    { email: 'admin@example.invalid', password: 'длинный пароль' },
+  );
+  assert.ok(validateLoginForm({ email: '', password: '' }).errors.email);
+  assert.ok(validateLoginForm({ email: 'not-an-email', password: 'x' }).errors.email);
+  assert.ok(validateLoginForm({ email: 'admin@example.invalid', password: '' }).errors.password);
+  assert.ok(validateLoginForm({ email: 'admin@example.invalid', password: 'я'.repeat(65) }).errors.password);
+  assert.equal(validateLoginForm({ email: 'admin@example.invalid', password: 'я'.repeat(64) }).errors.password, undefined);
 });
 
 test('favorites hide unconfirmed ids until the catalog loads and drop hidden or removed products afterwards', () => {

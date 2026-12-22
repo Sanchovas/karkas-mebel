@@ -10,6 +10,9 @@ export default defineConfig(({ mode }) => ({
       '#data-adapter': fileURLToPath(new URL(
         mode === 'server' ? './src/data/api.js' : './src/data/demo-catalog.js', import.meta.url,
       )),
+      '#auth-adapter': fileURLToPath(new URL(
+        mode === 'server' ? './src/data/auth-api.js' : './src/data/auth-demo.js', import.meta.url,
+      )),
     },
   },
   base: mode === 'server' ? '/' : '/karkas-mebel/',

@@ -15,7 +15,8 @@
     "preview:server": "node server/index.js",
     "start": "node server/index.js",
     "start:api": "node server/index.js --api-only",
-    "test": "node --test server/test/api.test.js server/test/domain.test.js",
+    "admin:create": "node server/scripts/create-admin.js",
+    "test": "node --test server/test/api.test.js server/test/domain.test.js server/test/auth.test.js",
     "test:browser": "npm run build && npm run build:server && node --test server/test/browser.test.js"
   },
   "dependencies": {

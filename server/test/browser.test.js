@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createTCPServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -13,12 +14,16 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { testContact } from '../../src/data/requests.js';
 import { calculateEstimate } from '../../src/domain/estimate.js';
+import { passwordHasher } from '../security/password.js';
 
 // Указание системного браузера: KARKAS_BROWSER_PATH=/path/to/chrome (или chromium/msedge).
 // Если переменная не задана, используется Chromium Playwright, затем стандартные пути ОС.
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const favoritesServerKey = 'karkas:favorites:server';
 const favoritesDemoKey = 'karkas:favorites:demo';
+const adminEmail = 'admin@example.invalid';
+const adminPassword = 'браузерный длинный пароль';
+let adminPasswordHash;
 const uuidPattern = /^[\da-f-]{36}$/;
 const rubles = new Intl.NumberFormat('ru-RU', {
   style: 'currency', currency: 'RUB', maximumFractionDigits: 0,
@@ -404,6 +409,35 @@ async function databaseRows(server, callback) {
   } finally {
     db.close();
   }
+}
+
+async function getAdminPasswordHash() {
+  if (!adminPasswordHash) adminPasswordHash = await passwordHasher.hash(adminPassword);
+  return adminPasswordHash;
+}
+
+async function createBrowserAdmin(server, { email = adminEmail, passwordHash } = {}) {
+  const hash = passwordHash ?? await getAdminPasswordHash();
+  const id = randomUUID();
+  const now = new Date().toISOString();
+  await databaseRows(server, (db) => {
+    db.prepare(`
+      INSERT INTO admins (id, email, password_hash, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(id, email, hash, now, now);
+  });
+  return { id, email };
+}
+
+async function loginThroughUi(page, email = adminEmail, password = adminPassword) {
+  await page.getByLabel('E-mail').fill(email);
+  await page.getByLabel('Пароль').fill(password);
+  const responsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/auth/login';
+  });
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  return responsePromise;
 }
 
 async function fillCatalogFilters(page, values) {
@@ -1059,6 +1093,251 @@ test('сервер: незавершённая отправка заявки б�
   assert.match(normalize(await page.locator('.request-success').textContent()), /^Заявка [\da-f-]{36} сохранена на сервере\.$/);
 });
 
+test('сервер: защита /admin, вход, восстановление сессии, CSRF в памяти и выход', { timeout: 90000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, context, requests } = await newPage(t);
+
+  await page.goto(`${server.baseUrl}/admin`);
+  await page.waitForURL((url) => url.pathname === '/admin/login' && url.search === '');
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Выйти' }).count(), 0);
+  assert.equal(await page.locator('.admin-account').count(), 0);
+
+  await page.goto(`${server.baseUrl}/admin/login?next=${encodeURIComponent('https://evil.example/admin')}`);
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  const loginResponse = await loginThroughUi(page);
+  assert.equal(loginResponse.status(), 200);
+  const loginBody = await loginResponse.json();
+  assert.equal(loginBody.admin.email, adminEmail);
+  assert.equal(typeof loginBody.csrfToken, 'string');
+  await page.waitForURL((url) => url.pathname === '/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  assert.ok(normalize(await page.locator('.admin-account').innerText()).includes(adminEmail));
+
+  const storageDump = await page.evaluate(() => JSON.stringify({
+    local: { ...localStorage },
+    session: { ...sessionStorage },
+  }));
+  assert.equal(storageDump.includes(loginBody.csrfToken), false, 'CSRF-токен не должен сохраняться в web storage');
+  const cookie = (await context.cookies(server.baseUrl)).find(({ name }) => name === 'karkas_admin_session');
+  assert.ok(cookie, 'Cookie сессии должна быть установлена');
+  assert.equal(cookie.httpOnly, true);
+  assert.equal(cookie.sameSite, 'Lax');
+  assert.equal(cookie.path, '/');
+  assert.equal(cookie.secure, false);
+  assert.equal(await page.evaluate(() => document.cookie.includes('karkas_admin_session')), false);
+
+  const sessionResponsePromise = waitForApi(page, '/api/admin/auth/session');
+  await page.reload();
+  const sessionResponse = await sessionResponsePromise;
+  assert.equal(sessionResponse.status(), 200);
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  assert.ok(normalize(await page.locator('.admin-account').innerText()).includes(adminEmail));
+  const afterReloadStorage = await page.evaluate(() => JSON.stringify({
+    local: { ...localStorage },
+    session: { ...sessionStorage },
+  }));
+  assert.equal(afterReloadStorage.includes(loginBody.csrfToken), false);
+
+  const logoutRequestPromise = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return request.method() === 'POST' && url.pathname === '/api/admin/auth/logout';
+  });
+  const logoutResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/auth/logout';
+  });
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  const logoutRequest = await logoutRequestPromise;
+  const logoutResponse = await logoutResponsePromise;
+  assert.equal(logoutResponse.status(), 204);
+  assert.equal(logoutRequest.headers()['x-csrf-token'], loginBody.csrfToken);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  await page.getByText('Вы вышли из административного раздела.').waitFor();
+  assert.equal(await page.locator('input[type=password]').count(), 1);
+  assert.equal((await context.cookies(server.baseUrl)).some(({ name }) => name === 'karkas_admin_session'), false);
+  assert.equal(await databaseRows(server, (db) =>
+    db.prepare('SELECT count(*) AS total FROM admin_sessions').get().total), 0);
+
+  await page.goto(`${server.baseUrl}/admin`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: валидация входа и ошибки API показывают понятные состояния', { timeout: 90000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page } = await newPage(t);
+  let loginRequests = 0;
+  page.on('request', (request) => {
+    if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/admin/auth/login') {
+      loginRequests += 1;
+    }
+  });
+
+  await page.goto(`${server.baseUrl}/admin/login`);
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await page.getByText('Введите e-mail.').waitFor();
+  await page.getByText('Введите пароль.').waitFor();
+  assert.equal(loginRequests, 0);
+
+  await page.getByLabel('E-mail').fill('not-an-email');
+  await page.getByLabel('Пароль').fill(adminPassword);
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await page.getByText('Укажите корректный e-mail.').waitFor();
+  assert.equal(loginRequests, 0);
+
+  await page.getByLabel('E-mail').fill(adminEmail);
+  await page.getByLabel('Пароль').fill('неверный длинный пароль');
+  const wrongResponsePromise = waitForApi(page, '/api/admin/auth/login');
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  assert.equal((await wrongResponsePromise).status(), 401);
+  await page.getByRole('alert').filter({ hasText: 'Неверный e-mail или пароль.' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Войти', exact: true }).isDisabled(), false);
+
+  const loginPattern = /\/api\/admin\/auth\/login$/;
+  const limitedRoute = (route) => route.fulfill({
+    status: 429,
+    contentType: 'application/json',
+    headers: { 'Retry-After': '7' },
+    body: JSON.stringify({
+      error: { code: 'rate_limited', message: 'Слишком много попыток входа. Повторите позже.' },
+    }),
+  });
+  await page.route(loginPattern, limitedRoute);
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: /Слишком много попыток входа/ }).waitFor();
+  assert.match(normalize(await page.getByRole('alert').textContent()), /Повторите через 7 с\./);
+  await page.unroute(loginPattern, limitedRoute);
+
+  const unavailableRoute = (route) => route.abort();
+  await page.route(loginPattern, unavailableRoute);
+  await page.getByRole('button', { name: 'Войти', exact: true }).click();
+  await page.getByRole('alert').filter({ hasText: 'Сервер недоступен. Повторите попытку.' }).waitFor();
+  assert.equal(await page.getByRole('button', { name: 'Войти', exact: true }).isDisabled(), false);
+  assert.equal(new URL(page.url()).pathname, '/admin/login');
+  await page.unroute(loginPattern, unavailableRoute);
+});
+
+test('сервер: недоступность API при проверке сессии не путается с выходом и повторяется', { timeout: 90000 }, async (t) => {
+  const server = await startServer(t);
+  const { page, requests } = await newPage(t);
+  let failSession = true;
+  const sessionPattern = /\/api\/admin\/auth\/session$/;
+  const sessionRoute = async (route) => {
+    if (failSession) {
+      failSession = false;
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  };
+  await page.route(sessionPattern, sessionRoute);
+
+  await page.goto(`${server.baseUrl}/admin`);
+  await page.getByRole('heading', { name: 'Панель недоступна' }).waitFor();
+  assert.equal(normalize(await page.getByRole('alert').textContent()),
+    'Сервер недоступен. Повторите попытку.');
+  assert.equal(new URL(page.url()).pathname, '/admin');
+
+  await page.getByRole('button', { name: 'Повторить' }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: истёкшая сессия закрывает доступ, а выход с 401 возвращает на форму входа', { timeout: 120000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page } = await newPage(t);
+  const expireSessions = () => databaseRows(server, (db) => {
+    db.prepare('UPDATE admin_sessions SET created_at = ?, expires_at = ?')
+      .run('1999-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z');
+  });
+
+  await page.goto(`${server.baseUrl}/admin`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+
+  await expireSessions();
+  const expiredSessionPromise = waitForApi(page, '/api/admin/auth/session');
+  await page.reload();
+  assert.equal((await expiredSessionPromise).status(), 401);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+
+  await expireSessions();
+  const expiredLogoutPromise = waitForApi(page, '/api/admin/auth/logout');
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  assert.equal((await expiredLogoutPromise).status(), 401);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  await page.getByText('Сессия истекла. Войдите снова.').waitFor();
+  assert.equal(await databaseRows(server, (db) =>
+    db.prepare('SELECT count(*) AS total FROM admin_sessions').get().total), 0);
+});
+
+test('сервер: поздний ответ проверки сессии не сбрасывает успешный вход и CSRF-токен', { timeout: 90000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+  const sessionPattern = /\/api\/admin\/auth\/session$/;
+  let releaseSession;
+  let markSessionStarted;
+  const sessionGate = new Promise((resolve) => { releaseSession = resolve; });
+  const sessionStarted = new Promise((resolve) => { markSessionStarted = resolve; });
+  const delayedSession = async (route) => {
+    markSessionStarted();
+    await sessionGate;
+    await route.fulfill({
+      status: 401,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        error: { code: 'unauthenticated', message: 'Требуется вход администратора.' },
+      }),
+    });
+  };
+  await page.route(sessionPattern, delayedSession);
+  t.after(() => releaseSession());
+
+  await page.goto(`${server.baseUrl}/admin/login`);
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  await sessionStarted;
+  const loginResponse = await loginThroughUi(page);
+  assert.equal(loginResponse.status(), 200);
+  const loginBody = await loginResponse.json();
+  await page.waitForURL((url) => url.pathname === '/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+
+  const staleSession = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET' && url.pathname === '/api/admin/auth/session';
+  });
+  releaseSession();
+  assert.equal((await staleSession).status(), 401);
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  assert.equal(new URL(page.url()).pathname, '/admin');
+
+  const logoutResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/auth/logout';
+  });
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  const logout = await logoutResponse;
+  assert.equal(logout.status(), 204);
+  assert.equal(logout.request().headers()['x-csrf-token'], loginBody.csrfToken);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
 // ---------------------------------------------------------------------------
 // Статический режим
 // ---------------------------------------------------------------------------
@@ -1203,6 +1482,50 @@ test('статика: конфигуратор, калькулятор и лок
   await page.waitForLoadState('networkidle');
   assertNoApiRequests(requests, { catalogImages: true });
   assertNoExternalRequests(requests, stat.origin);
+});
+
+test('статика: сборка не содержит серверного auth-адаптера и вызовов /api/admin', { timeout: 30000 }, async () => {
+  const assetsDirectory = resolve(root, 'dist', 'assets');
+  const scripts = (await readdir(assetsDirectory)).filter((name) => name.endsWith('.js'));
+  assert.ok(scripts.length > 0, 'В сборке dist должен быть JS-бандл');
+  const bundle = (await Promise.all(scripts.map((name) =>
+    readFile(resolve(assetsDirectory, name), 'utf8')))).join('\n');
+  assert.equal(bundle.includes('/api/admin'), false, 'Серверный auth-адаптер не должен попадать в статический бандл');
+  assert.equal(bundle.includes('karkas_admin_session'), false, 'Имя серверной cookie не должно попадать в статический бандл');
+  assert.equal(bundle.includes('demo-admin'), true, 'Статический бандл должен использовать демо-адаптер авторизации');
+});
+
+test('статика: открытая демо-админка работает без входа и запросов к API', { timeout: 60000 }, async (t) => {
+  const stat = await startStaticServer(t);
+  const { page, requests, context } = await newPage(t, { favoritesKey: favoritesDemoKey });
+  await page.goto(stat.route('/admin'));
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Открытая демо-админка' }).waitFor();
+  assert.equal(await page.locator('input[type=password]').count(), 0);
+  assert.equal(await page.getByRole('heading', { name: 'Вход в панель управления' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Выйти' }).count(), 0);
+  assert.ok(normalize(await page.locator('.admin-header').innerText()).includes('Демо-режим'));
+  assert.equal((await context.cookies()).length, 0);
+
+  await page.goto(stat.route('/admin/login'));
+  await page.waitForURL((url) => url.hash === '#/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  assert.equal(await page.locator('input[type=password]').count(), 0);
+  await page.waitForLoadState('networkidle');
+  assertNoApiRequests(requests, { catalogImages: true });
+  assertNoExternalRequests(requests, stat.origin);
+
+  const { page: mobile, requests: mobileRequests } = await newPage(t, {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    favoritesKey: favoritesDemoKey,
+  });
+  await mobile.goto(stat.route('/admin'));
+  await mobile.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  await assertNoHorizontalOverflow(mobile, 'мобильная демо-админка');
+  await mobile.waitForLoadState('networkidle');
+  assertNoApiRequests(mobileRequests, { catalogImages: true });
+  assertNoExternalRequests(mobileRequests, stat.origin);
 });
 
 // ---------------------------------------------------------------------------
