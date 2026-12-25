@@ -40,6 +40,7 @@
  * }} AdminRequest
  * @typedef {{items: AdminRequestSummary[], total: number, limit: number, nextCursor: string | null}} AdminRequestList
  * @typedef {{status?: AdminRequestStatus, topic?: string, limit?: number, cursor?: string}} AdminRequestQuery
+ * @typedef {{generation?: number, signal?: AbortSignal}} AdminWriteOptions
  * @typedef {{
  *   id: string,
  *   slug: string,
@@ -58,6 +59,7 @@
  * }} AdminProduct
  * @typedef {{
  *   mode: 'server' | 'demo',
+ *   generation?: number,
  *   sections: string[],
  *   counts: {
  *     categories: number,
@@ -83,24 +85,25 @@
  * }} AdminProductInput
  * @typedef {{
  *   readOnly: boolean,
+ *   resetDemo?: (options?: AdminWriteOptions) => Promise<void>,
  *   getOverview: (signal?: AbortSignal) => Promise<AdminOverview>,
  *   listCategories: (signal?: AbortSignal) => Promise<AdminCategory[]>,
- *   createCategory: (input: AdminCategoryInput, signal?: AbortSignal) => Promise<AdminCategory>,
- *   updateCategory: (id: string, input: AdminCategoryInput, signal?: AbortSignal) => Promise<AdminCategory>,
- *   deleteCategory: (id: string, signal?: AbortSignal) => Promise<void>,
- *   reorderCategories: (ids: string[], signal?: AbortSignal) => Promise<AdminCategory[]>,
+ *   createCategory: (input: AdminCategoryInput, options?: AdminWriteOptions) => Promise<AdminCategory>,
+ *   updateCategory: (id: string, input: AdminCategoryInput, options?: AdminWriteOptions) => Promise<AdminCategory>,
+ *   deleteCategory: (id: string, options?: AdminWriteOptions) => Promise<void>,
+ *   reorderCategories: (ids: string[], options?: AdminWriteOptions) => Promise<AdminCategory[]>,
  *   listProducts: (signal?: AbortSignal) => Promise<AdminProduct[]>,
  *   getProduct: (id: string, signal?: AbortSignal) => Promise<AdminProduct>,
- *   createProduct: (input: AdminProductInput, signal?: AbortSignal) => Promise<AdminProduct>,
- *   updateProduct: (id: string, input: AdminProductInput, signal?: AbortSignal) => Promise<AdminProduct>,
- *   deleteProduct: (id: string, signal?: AbortSignal) => Promise<void>,
- *   uploadImage: (productId: string, blob: Blob, signal?: AbortSignal) => Promise<AdminImage>,
- *   updateImageAlt: (productId: string, imageId: string, alt: string, signal?: AbortSignal) => Promise<AdminImage>,
- *   reorderImages: (productId: string, ids: string[], signal?: AbortSignal) => Promise<AdminImage[]>,
- *   deleteImage: (productId: string, imageId: string, signal?: AbortSignal) => Promise<void>,
+ *   createProduct: (input: AdminProductInput, options?: AdminWriteOptions) => Promise<AdminProduct>,
+ *   updateProduct: (id: string, input: AdminProductInput, options?: AdminWriteOptions) => Promise<AdminProduct>,
+ *   deleteProduct: (id: string, options?: AdminWriteOptions) => Promise<void>,
+ *   uploadImage: (productId: string, blob: Blob, options?: AdminWriteOptions) => Promise<AdminImage>,
+ *   updateImageAlt: (productId: string, imageId: string, alt: string, options?: AdminWriteOptions) => Promise<AdminImage>,
+ *   reorderImages: (productId: string, ids: string[], options?: AdminWriteOptions) => Promise<AdminImage[]>,
+ *   deleteImage: (productId: string, imageId: string, options?: AdminWriteOptions) => Promise<void>,
  *   listRequests: (query?: AdminRequestQuery, signal?: AbortSignal) => Promise<AdminRequestList>,
  *   getRequest: (id: string, signal?: AbortSignal) => Promise<AdminRequest>,
- *   updateRequestStatus: (id: string, status: AdminRequestStatus, signal?: AbortSignal) => Promise<AdminRequest>,
+ *   updateRequestStatus: (id: string, status: AdminRequestStatus, options?: AdminWriteOptions) => Promise<AdminRequest>,
  * }} AdminAdapter
  */
 

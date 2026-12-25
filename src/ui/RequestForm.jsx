@@ -3,10 +3,12 @@ import { requests } from '#data-adapter';
 import { requestTopics, testContact } from '../data/requests';
 import { additionalOptions, facades, furnitureTypes, interiors } from '../domain/estimate';
 import { formatRubles } from '../domain/format';
+import { useDemoGeneration } from './DemoWriteScope';
 import Icon from './Icon';
 
 export default function RequestForm({ context }) {
   const serverMode = import.meta.env.MODE === 'server';
+  const generation = useDemoGeneration();
   const [topic, setTopic] = useState(context.calculation ? 'estimate' : '');
   const [result, setResult] = useState(null);
   const [pending, setPending] = useState(false);
@@ -26,7 +28,7 @@ export default function RequestForm({ context }) {
     setPending(true);
     setResult(null);
     try {
-      const receipt = await requests.create({ version: 1, topic, contact: testContact, context });
+      const receipt = await requests.create({ version: 1, topic, contact: testContact, context }, { generation });
       setResult({ receipt });
     } catch (error) {
       setResult({
@@ -47,7 +49,7 @@ export default function RequestForm({ context }) {
         <p id={id} className="tool-note">
           {serverMode
             ? 'Заполните заявку с тестовым контактом. Это демонстрационный проект: заявка сохраняется на сервере и не отправляется менеджеру или внешнему получателю.'
-            : 'Заполните демо-заявку с тестовым контактом. Сообщения из этой формы никуда не отправляются.'}
+            : 'Заполните демо-заявку с тестовым контактом. Она сохранится в этом браузере и появится в демо-админке.'}
         </p>
         <label className="tool-field">
           Тема обращения
@@ -63,7 +65,7 @@ export default function RequestForm({ context }) {
         <div className="tool-actions">
           <button type="submit" className="button" disabled={pending || Boolean(result?.receipt)}>
             {pending
-              ? (serverMode ? 'Сохраняем заявку…' : 'Проверяем заявку…')
+              ? 'Сохраняем заявку…'
               : (serverMode ? 'Сохранить заявку' : 'Создать демо-заявку')} <Icon name="arrow" />
           </button>
         </div>
@@ -72,7 +74,7 @@ export default function RequestForm({ context }) {
           <p className="request-success" role="status">
             {serverMode
               ? `Заявка ${result.receipt.id} сохранена на сервере.`
-              : `Демо-заявка ${result.receipt.id} создана в текущем сеансе.`}
+              : `Демо-заявка ${result.receipt.id} сохранена в этом браузере.`}
           </p>
         )}
       </form>

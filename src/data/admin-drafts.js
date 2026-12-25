@@ -1,4 +1,4 @@
-const draftPrefix = 'karkas:admin-draft:';
+const draftPrefix = import.meta.env.MODE === 'demo' ? 'karkas:demo-admin-draft:' : 'karkas:admin-draft:';
 
 function sessionStorageOrNull() {
   try {
@@ -8,22 +8,29 @@ function sessionStorageOrNull() {
   }
 }
 
-export function readAdminDraft(name) {
+export function readAdminDraft(name, generation) {
   const storage = sessionStorageOrNull();
   if (!storage) return null;
   try {
     const raw = storage.getItem(`${draftPrefix}${name}`);
-    return raw === null ? null : JSON.parse(raw);
+    if (raw === null) return null;
+    const stored = JSON.parse(raw);
+    if (import.meta.env.MODE !== 'demo') return stored;
+    if (stored && Object.hasOwn(stored, 'generation')) {
+      return stored.generation === generation ? stored.value : null;
+    }
+    return generation === 0 ? stored : null;
   } catch {
     return null;
   }
 }
 
-export function writeAdminDraft(name, value) {
+export function writeAdminDraft(name, value, generation) {
   const storage = sessionStorageOrNull();
   if (!storage) return;
   try {
-    storage.setItem(`${draftPrefix}${name}`, JSON.stringify(value));
+    const stored = import.meta.env.MODE === 'demo' ? { generation, value } : value;
+    storage.setItem(`${draftPrefix}${name}`, JSON.stringify(stored));
   } catch {
     // Черновик — вспомогательная возможность; ограничения хранилища не должны ломать форму.
   }
@@ -36,5 +43,18 @@ export function clearAdminDraft(name) {
     storage.removeItem(`${draftPrefix}${name}`);
   } catch {
     // Игнорируем недоступность sessionStorage.
+  }
+}
+
+export function clearDemoAdminDrafts() {
+  if (import.meta.env.MODE !== 'demo') return;
+  const storage = sessionStorageOrNull();
+  if (!storage) return;
+  try {
+    for (const key of Object.keys(storage)) {
+      if (key.startsWith(draftPrefix)) storage.removeItem(key);
+    }
+  } catch {
+    // Saving may be disabled in the current browser.
   }
 }

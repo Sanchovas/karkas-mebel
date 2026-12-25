@@ -80,27 +80,27 @@ export const admin = {
   readOnly: false,
   getOverview: (signal) => request('/overview', { signal }),
   listCategories: (signal) => request('/categories', { signal }),
-  createCategory: (input, signal) => request('/categories', { method: 'POST', body: input, signal }),
-  updateCategory: (id, input, signal) => request(`/categories/${enc(id)}`, { method: 'PATCH', body: input, signal }),
-  deleteCategory: (id, signal) => request(`/categories/${enc(id)}`, { method: 'DELETE', signal }),
-  reorderCategories: (ids, signal) => request('/categories/order', { method: 'PUT', body: { ids }, signal }),
+  createCategory: (input, { signal } = {}) => request('/categories', { method: 'POST', body: input, signal }),
+  updateCategory: (id, input, { signal } = {}) => request(`/categories/${enc(id)}`, { method: 'PATCH', body: input, signal }),
+  deleteCategory: (id, { signal } = {}) => request(`/categories/${enc(id)}`, { method: 'DELETE', signal }),
+  reorderCategories: (ids, { signal } = {}) => request('/categories/order', { method: 'PUT', body: { ids }, signal }),
   listProducts: (signal) => request('/products', { signal }),
   getProduct: (id, signal) => request(`/products/${enc(id)}`, { signal }),
-  createProduct: (input, signal) => request('/products', { method: 'POST', body: input, signal }),
-  updateProduct: (id, input, signal) => request(`/products/${enc(id)}`, { method: 'PATCH', body: input, signal }),
-  deleteProduct: (id, signal) => request(`/products/${enc(id)}`, { method: 'DELETE', signal }),
-  uploadImage: (productId, blob, signal) => request(`/products/${enc(productId)}/images`, {
+  createProduct: (input, { signal } = {}) => request('/products', { method: 'POST', body: input, signal }),
+  updateProduct: (id, input, { signal } = {}) => request(`/products/${enc(id)}`, { method: 'PATCH', body: input, signal }),
+  deleteProduct: (id, { signal } = {}) => request(`/products/${enc(id)}`, { method: 'DELETE', signal }),
+  uploadImage: (productId, blob, { signal } = {}) => request(`/products/${enc(productId)}/images`, {
     method: 'POST', raw: blob, contentType: 'image/webp', signal,
   }),
-  updateImageAlt: (productId, imageId, alt, signal) => request(
+  updateImageAlt: (productId, imageId, alt, { signal } = {}) => request(
     `/products/${enc(productId)}/images/${enc(imageId)}`,
     { method: 'PATCH', body: { alt }, signal },
   ),
-  reorderImages: (productId, ids, signal) => request(
+  reorderImages: (productId, ids, { signal } = {}) => request(
     `/products/${enc(productId)}/images/order`,
     { method: 'PUT', body: { ids }, signal },
   ),
-  deleteImage: (productId, imageId, signal) => request(
+  deleteImage: (productId, imageId, { signal } = {}) => request(
     `/products/${enc(productId)}/images/${enc(imageId)}`,
     { method: 'DELETE', signal },
   ),
@@ -114,7 +114,7 @@ export const admin = {
     return request(`/requests${search ? `?${search}` : ''}`, { signal });
   },
   getRequest: (id, signal) => request(`/requests/${enc(id)}`, { signal }),
-  updateRequestStatus: (id, status, signal) => request(`/requests/${enc(id)}`, {
+  updateRequestStatus: (id, status, { signal } = {}) => request(`/requests/${enc(id)}`, {
     method: 'PATCH', body: { status }, signal,
   }),
 };

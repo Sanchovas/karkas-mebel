@@ -3,6 +3,7 @@ import { productSnapshot } from '../data/catalog-contract';
 import Breadcrumbs from '../ui/Breadcrumbs';
 import Calculator from '../ui/Calculator';
 import Configurator from '../ui/Configurator';
+import DemoWriteScope from '../ui/DemoWriteScope';
 import RequestForm from '../ui/RequestForm';
 
 function ProjectPage({ title, intro, children }) {
@@ -39,7 +40,9 @@ export function ContactsPage({ product }) {
   const context = { ...state, product: productSnapshot(product) };
   return (
     <ProjectPage title="Заявка на мебель" intro="Передайте выбранное изделие, комплектацию или смету в тестовую форму.">
-      <RequestForm context={context} key={key} />
+      <DemoWriteScope key={key}>
+        <RequestForm context={context} />
+      </DemoWriteScope>
     </ProjectPage>
   );
 }

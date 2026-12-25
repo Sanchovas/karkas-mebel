@@ -9,6 +9,7 @@ import { adminLimits, validateProductFields } from '../domain/admin-catalog';
 import { materials } from '../domain/catalog';
 import AdminProductImages from '../ui/AdminProductImages';
 import DataStatus from '../ui/DataStatus';
+import { useDemoGeneration } from '../ui/DemoWriteScope';
 
 async function loadEditorData(key) {
   if (key === 'new') return { product: null, categories: await admin.listCategories() };
@@ -98,11 +99,12 @@ function FieldError({ id, message }) {
 function ProductForm({ categories, product, readOnly, notice }) {
   const isNew = !product;
   const navigate = useNavigate();
+  const generation = useDemoGeneration();
   const draftKey = `product:${product?.id ?? 'new'}`;
   const [form, setForm] = useState(() => restoreProductForm(
     withDefaultCategory(toFormState(product), categories),
     categories,
-    readAdminDraft(draftKey),
+    readAdminDraft(draftKey, generation),
   ));
   const [saved, setSaved] = useState(() => {
     if (!product) return null;
@@ -138,9 +140,9 @@ function ProductForm({ categories, product, readOnly, notice }) {
   }, [focusErrorsToken]);
 
   useEffect(() => {
-    if (formDirty) writeAdminDraft(draftKey, form);
+    if (formDirty) writeAdminDraft(draftKey, form, generation);
     else clearAdminDraft(draftKey);
-  }, [draftKey, formDirty, form]);
+  }, [draftKey, formDirty, form, generation]);
 
   useUnsavedChanges({
     dirty: formDirty,
@@ -259,8 +261,8 @@ function ProductForm({ categories, product, readOnly, notice }) {
     setPending(true);
     try {
       const savedProduct = isNew
-        ? await admin.createProduct(values)
-        : await admin.updateProduct(product.id, values);
+        ? await admin.createProduct(values, { generation })
+        : await admin.updateProduct(product.id, values, { generation });
       if (!mountedRef.current) return;
       if (isNew) {
         clearAdminDraft(draftKey);
@@ -297,7 +299,7 @@ function ProductForm({ categories, product, readOnly, notice }) {
     setFormError('');
     setStatusMessage('');
     try {
-      await admin.deleteProduct(product.id);
+      await admin.deleteProduct(product.id, { generation });
       clearAdminDraft(draftKey);
       navigate('/admin/products', {
         replace: true,

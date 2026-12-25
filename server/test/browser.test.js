@@ -430,6 +430,42 @@ function assertNoApiRequests(requests, { catalogImages = false } = {}) {
   assert.deepEqual(forbidden, [], 'Статический режим не должен обращаться к API');
 }
 
+function readDemoState(page) {
+  return page.evaluate(async () => {
+    const database = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('karkas-demo');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const transaction = database.transaction('state', 'readonly');
+        const request = transaction.objectStore('state').get('demo');
+        transaction.oncomplete = () => resolve(request.result);
+        transaction.onabort = () => reject(transaction.error);
+      });
+    } finally {
+      database.close();
+    }
+  });
+}
+
+function failNextDemoWrite(page, failure) {
+  return page.evaluate((kind) => {
+    const { prototype } = IDBObjectStore;
+    const put = prototype.put;
+    prototype.put = function (value, key) {
+      if (this.name !== 'state' || key !== 'demo') return put.call(this, value, key);
+      prototype.put = put;
+      const write = put.call(this, value, key);
+      if (kind === 'quota') throw new DOMException('Test quota failure', 'QuotaExceededError');
+      // The duplicate key fails asynchronously and rolls back the queued put in the same transaction.
+      this.add(value, key);
+      return write;
+    };
+  }, failure);
+}
+
 async function databaseRows(server, callback) {
   const db = server.openDb();
   try {
@@ -3019,7 +3055,7 @@ test('статика: избранное хранится в localStorage и п�
   assertNoExternalRequests(requests, stat.origin);
 });
 
-test('статика: конфигуратор, калькулятор и локальная демо-заявка без запросов к API', { timeout: 60000 }, async (t) => {
+test('статика: смета, сохранение заявки, смена статуса и подтверждённый сброс', { timeout: 60000 }, async (t) => {
   const stat = await startStaticServer(t);
   const { page, requests } = await newPage(t, { favoritesKey: favoritesDemoKey });
   await page.goto(stat.route('/configurator'));
@@ -3030,14 +3066,51 @@ test('статика: конфигуратор, калькулятор и лок
   await page.getByRole('button', { name: /Создать демо-заявку/ }).click();
   const success = page.locator('.request-success');
   await success.waitFor();
-  assert.equal(normalize(await success.textContent()), 'Демо-заявка DEMO-1 создана в текущем сеансе.');
+  assert.match(normalize(await success.textContent()), /^Демо-заявка DEMO-[0-9a-f]+ сохранена в этом браузере\.$/);
   assert.equal(await page.locator('.tool-error').count(), 0);
+
+  await page.goto(stat.route('/admin/requests'));
+  await page.reload();
+  await page.locator('.admin-request-card').getByText(/Расчёт стоимости/).waitFor();
+  await page.locator('.admin-request-card').getByRole('link', { name: 'Открыть' }).click();
+  await page.getByRole('button', { name: 'Сохранить статус' }).waitFor();
+  assert.match(await page.locator('.admin-page').innerText(), /preview@example\.invalid/);
+  assert.match(normalize(await page.locator('.admin-page').innerText()), /Материалы и раскрой/);
+  const status = page.locator('select[name=request-status]');
+  await status.selectOption('done');
+  await page.getByRole('button', { name: 'Сохранить статус' }).click();
+  await page.getByText('Статус заявки сохранён.').waitFor();
+  const requestUrl = page.url();
+  await page.reload();
+  await status.waitFor();
+  assert.equal(await status.inputValue(), 'done');
+
+  await page.goto(stat.route('/catalog'));
+  await waitForCardCount(page, 6);
+  await page.getByRole('button', { name: /Избранное —/ }).first().click();
+  await page.goto(stat.route('/admin'));
+  const reset = page.getByRole('button', { name: 'Сбросить демоданные' });
+  await page.locator('.admin-stat dd').last().waitFor();
+  assert.deepEqual(await page.locator('.admin-stat dd').allTextContents(), ['3', '6', '6', '0', '1', '0']);
+  page.once('dialog', (dialog) => dialog.dismiss());
+  await reset.click();
+  assert.deepEqual(await page.locator('.admin-stat dd').allTextContents(), ['3', '6', '6', '0', '1', '0']);
+  page.once('dialog', (dialog) => dialog.accept());
+  await reset.click();
+  await page.getByText('Исходный каталог восстановлен. Демо-заявки и избранное очищены.').waitFor();
+  await page.reload();
+  await page.locator('.admin-stat dd').last().waitFor();
+  assert.deepEqual(await page.locator('.admin-stat dd').allTextContents(), ['3', '6', '6', '0', '0', '0']);
+  await page.goto(requestUrl);
+  await page.getByText('Заявка не найдена.', { exact: true }).first().waitFor();
+  const favoriteIds = await page.evaluate((key) => JSON.parse(localStorage.getItem(key)), favoritesDemoKey);
+  assert.deepEqual(favoriteIds, []);
   await page.waitForLoadState('networkidle');
   assertNoApiRequests(requests, { catalogImages: true });
   assertNoExternalRequests(requests, stat.origin);
 });
 
-test('статика: сборка не содержит серверного auth-адаптера и вызовов /api/admin', { timeout: 30000 }, async () => {
+test('статика: сборки используют независимые адаптеры авторизации и хранения', { timeout: 30000 }, async () => {
   const assetsDirectory = resolve(root, 'dist', 'assets');
   const scripts = (await readdir(assetsDirectory)).filter((name) => name.endsWith('.js'));
   assert.ok(scripts.length > 0, 'В сборке dist должен быть JS-бандл');
@@ -3046,12 +3119,19 @@ test('статика: сборка не содержит серверного au
   assert.equal(bundle.includes('/api/admin'), false, 'Серверный auth-адаптер не должен попадать в статический бандл');
   assert.equal(bundle.includes('karkas_admin_session'), false, 'Имя серверной cookie не должно попадать в статический бандл');
   assert.equal(bundle.includes('demo-admin'), true, 'Статический бандл должен использовать демо-адаптер авторизации');
+  const serverAssets = resolve(root, 'dist-server', 'assets');
+  const serverScripts = (await readdir(serverAssets)).filter((name) => name.endsWith('.js'));
+  const serverBundle = (await Promise.all(serverScripts.map((name) =>
+    readFile(resolve(serverAssets, name), 'utf8')))).join('\n');
+  assert.ok(serverScripts.length > 0, 'В сборке dist-server должен быть JS-бандл');
+  assert.doesNotMatch(serverBundle, /indexedDB|BroadcastChannel/);
 });
 
 test('статика: открытая демо-админка работает без входа и запросов к API', { timeout: 60000 }, async (t) => {
   const stat = await startStaticServer(t);
   const { page, requests, context } = await newPage(t, { favoritesKey: favoritesDemoKey });
-  await page.goto(stat.route('/admin'));
+  await page.goto(stat.route());
+  await page.getByRole('link', { name: 'Демо-админка', exact: true }).click();
   await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
   await page.getByRole('heading', { name: 'Открытая демо-админка' }).waitFor();
   assert.equal(await page.locator('input[type=password]').count(), 0);
@@ -3068,8 +3148,7 @@ test('статика: открытая демо-админка работает 
   await demoNav.getByRole('link', { name: 'Заявки', exact: true }).click();
   await page.waitForURL((url) => url.hash === '#/admin/requests');
   await page.getByRole('heading', { name: 'Заявки', exact: true }).waitFor();
-  await page.getByText(/Демо-режим: заявки доступны только для просмотра/).waitFor();
-  await page.getByText('В демо-режиме заявок нет.').waitFor();
+  await page.getByText('Заявок пока нет.').waitFor();
   assert.equal(await page.locator('select[name=status]').count(), 1);
   assert.equal(await page.locator('select[name=topic]').count(), 1);
   await page.waitForLoadState('networkidle');
@@ -3086,51 +3165,137 @@ test('статика: открытая демо-админка работает 
   await assertNoHorizontalOverflow(mobile, 'мобильная демо-админка');
   await mobile.goto(stat.route('/admin/requests'));
   await mobile.getByRole('heading', { name: 'Заявки', exact: true }).waitFor();
-  await mobile.getByText('В демо-режиме заявок нет.').waitFor();
+  await mobile.getByText('Заявок пока нет.').waitFor();
   await assertNoHorizontalOverflow(mobile, 'мобильный список заявок в демо');
   await mobile.waitForLoadState('networkidle');
   assertNoApiRequests(mobileRequests, { catalogImages: true });
   assertNoExternalRequests(mobileRequests, stat.origin);
 });
 
-test('статика: каталог в демо-админке доступен только для просмотра без запросов к API', { timeout: 90000 }, async (t) => {
+test('статика: редактирование каталога и фото, синхронизация вкладок и сброс', { timeout: 90000 }, async (t) => {
   const stat = await startStaticServer(t);
-  const { page, requests } = await newPage(t, { favoritesKey: favoritesDemoKey });
-  await page.goto(stat.route('/admin/products'));
-  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
-  await page.getByText(/Демо-режим: товары доступны для просмотра/).waitFor();
-  const visibility = page.locator('.admin-product-actions input[type=checkbox]');
-  assert.equal(await visibility.count(), 6);
-  for (let index = 0; index < 6; index += 1) {
-    assert.equal(await visibility.nth(index).isDisabled(), true);
-  }
-
-  const seedCard = page.locator('.admin-product-card').filter({ hasText: 'Встроенный шкаф в спальню' });
-  await seedCard.getByRole('link', { name: 'Открыть' }).click();
-  await page.waitForURL((url) => url.hash === '#/admin/products/product-01');
-  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
-  assert.equal(await page.getByLabel('Название товара').inputValue(), 'Встроенный шкаф в спальню');
-  assert.equal(await page.getByLabel('Название товара').isDisabled(), true);
-  assert.equal(await page.getByLabel('Показывать товар на сайте').isDisabled(), true);
-  assert.equal(await page.getByRole('button', { name: 'Сохранить товар' }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Удалить товар' }).count(), 0);
-  await page.locator('.admin-photo-item img').first().waitFor();
-  await assertImagesLoaded(page, '.admin-photo-item img');
-  assert.equal(await page.getByLabel('Добавить фотографии').count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Сделать обложкой' }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Удалить' }).count(), 0);
-  await page.getByText('В демо-режиме фотографии доступны только для просмотра.').waitFor();
-  assert.ok(normalize(await page.locator('.admin-photo-item').first().innerText()).includes('Обложка'));
+  const { page, context, requests, pageErrors } = await newPage(t, { favoritesKey: favoritesDemoKey });
+  const publicPage = await context.newPage();
+  publicPage.setDefaultTimeout(15000);
+  publicPage.on('request', (request) => requests.push(request.url()));
+  publicPage.on('pageerror', (error) => pageErrors.push(error));
+  await publicPage.goto(stat.route('/catalog'));
+  await waitForCardCount(publicPage, 6);
+  await page.goto(stat.route('/admin/categories'));
 
   const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await page.getByLabel('Название категории').fill('Столы');
+  await page.getByRole('button', { name: 'Добавить категорию' }).click();
+  await page.getByText('Категория добавлена.').waitFor();
+  const category = page.locator('.admin-category-item').filter({ hasText: 'Столы' });
+  await category.getByRole('button', { name: 'Переименовать' }).click();
+  const categoryForm = page.locator('.admin-category-edit');
+  await categoryForm.getByLabel('Название категории').fill('Столы и стулья');
+  await categoryForm.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  await page.getByText('Категория сохранена.').waitFor();
+  await category.getByRole('button', { name: /Переместить категорию .* выше/ }).click();
+  await page.getByText('Порядок категорий сохранён.').waitFor();
+  assert.equal(await page.locator('.admin-category-info h2').nth(2).textContent(), 'Столы и стулья');
+  await publicPage.getByRole('link', { name: 'Столы и стулья', exact: true }).first().waitFor();
+
+  await nav.getByRole('link', { name: 'Товары', exact: true }).click();
+  await page.getByRole('link', { name: 'Добавить товар' }).click();
+  await page.getByLabel('Название товара').fill('Демо стол');
+  await page.locator('select[name=product-category]').selectOption({ label: 'Столы и стулья' });
+  await page.getByLabel('Описание').fill('Стол для проверки статического каталога.');
+  await page.getByLabel('Цена от, ₽').fill('99000');
+  await page.getByLabel('Ширина, мм').fill('1800');
+  await page.getByLabel('Высота, мм').fill('900');
+  await page.getByLabel('Глубина, мм').fill('500');
+  await page.getByLabel('ЛДСП', { exact: true }).check();
+  await page.getByRole('button', { name: 'Создать товар' }).click();
+  await page.getByText('Товар создан и сохранён.').waitFor();
+  const editUrl = page.url();
+  assert.equal(await page.getByLabel('Показывать товар на сайте').isChecked(), false);
+  await publicPage.goto(stat.route('/product/demo-stol'));
+  await publicPage.getByRole('heading', { name: 'Страница не найдена' }).waitFor();
+
+  const png = await createImageFile(page, { name: 'stol.png', type: 'image/png', width: 320, height: 240 });
+  const jpg = await createImageFile(page, { name: 'stol.jpg', type: 'image/jpeg', width: 640, height: 480 });
+  await page.getByLabel('Добавить фотографии').setInputFiles([png, jpg]);
+  await page.getByText('Загружено фотографий: 2.').waitFor();
+  const photos = page.locator('.admin-photo-item');
+  assert.equal(await photos.count(), 2);
+  assert.match(await photos.last().locator('img').getAttribute('src'), /^blob:/);
+  await photos.last().getByLabel('Описание фотографии').fill('Демо обложка');
+  await photos.last().getByRole('button', { name: 'Сохранить подпись' }).click();
+  await page.getByText('Описание фотографии сохранено.').waitFor();
+  await photos.last().getByRole('button', { name: 'Сделать обложкой' }).click();
+  await photos.first().getByRole('img', { name: 'Демо обложка' }).waitFor();
+
+  await page.getByLabel('Цена от, ₽').fill('105000');
+  await page.getByLabel('Показывать товар на сайте').check();
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await page.getByText('Изменения сохранены.').waitFor();
+  await publicPage.getByRole('heading', { name: 'Демо стол', exact: true }).waitFor();
+  await publicPage.locator('.gallery-main[alt="Демо обложка"]').waitFor();
+  await assertImagesLoaded(publicPage, '.gallery-main');
+
+  await page.reload();
+  await photos.first().getByRole('img', { name: 'Демо обложка' }).waitFor();
+  assert.equal(await page.getByLabel('Цена от, ₽').inputValue(), '105000');
+  assert.equal(await photos.count(), 2);
+  await assertImagesLoaded(page, '.admin-photo-item img');
+  await publicPage.reload();
+  await publicPage.locator('.gallery-main[alt="Демо обложка"]').waitFor();
+  await assertImagesLoaded(publicPage, '.gallery-main');
+
+  // Отдельный контекст на том же origin начинает с исходного каталога.
+  const isolated = await newPage(t, { favoritesKey: favoritesDemoKey });
+  await isolated.page.goto(stat.route('/catalog'));
+  await waitForCardCount(isolated.page, 6);
+  assert.equal(await isolated.page.locator('a[href$="#/catalog/stoly"]').count(), 0);
+
+  await publicPage.goto(stat.route('/contacts?product=demo-stol'));
+  await publicPage.getByLabel('Тема обращения').selectOption('measurement');
+  await publicPage.getByRole('button', { name: 'Создать демо-заявку' }).click();
+  await publicPage.locator('.request-success').waitFor();
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await photos.last().getByRole('button', { name: 'Удалить', exact: true }).click();
+  await page.getByText('Фотография удалена.').waitFor();
+  assert.equal(await photos.count(), 1);
+  await page.getByLabel('Показывать товар на сайте').uncheck();
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await page.getByText('Изменения сохранены.').waitFor();
+  await publicPage.goto(stat.route('/product/demo-stol'));
+  await publicPage.getByRole('heading', { name: 'Страница не найдена' }).waitFor();
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Удалить товар' }).click();
+  await page.getByText('Товар «Демо стол» удалён.').waitFor();
+  await nav.getByRole('link', { name: 'Заявки', exact: true }).click();
+  await page.locator('.admin-request-card').getByRole('link', { name: 'Открыть' }).click();
+  await page.getByText('Демо стол', { exact: true }).waitFor();
   await nav.getByRole('link', { name: 'Категории', exact: true }).click();
-  await page.waitForURL((url) => url.hash === '#/admin/categories');
-  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
-  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
-  assert.equal(await page.locator('input[name=category-name]').count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Переименовать' }).count(), 0);
-  assert.equal(await page.getByRole('button', { name: 'Удалить' }).count(), 0);
+  page.once('dialog', (dialog) => dialog.accept());
+  await category.getByRole('button', { name: 'Удалить', exact: true }).click();
+  await page.getByText('Категория удалена.').waitFor();
+
+  // Сброс восстанавливает удалённые исходные фото и очищает загруженные.
+  await page.goto(stat.route('/admin/products/product-01'));
+  await publicPage.goto(stat.route('/product/vstroennyy-shkaf-v-spalnyu'));
+  await publicPage.locator('.gallery-main[src*="project-1"]').waitFor();
+  await page.getByLabel('Добавить фотографии').setInputFiles([png]);
+  await page.getByText('Фотография загружена.', { exact: true }).waitFor();
+  await photos.last().getByRole('button', { name: 'Сделать обложкой' }).click();
+  await photos.first().locator('img[src^="blob:"]').waitFor();
+  await publicPage.locator('.gallery-main[src^="blob:"]').waitFor();
+  page.once('dialog', (dialog) => dialog.accept());
+  await photos.last().getByRole('button', { name: 'Удалить', exact: true }).click();
+  await page.getByText('Фотография удалена.').waitFor();
+  await nav.getByRole('link', { name: 'Обзор', exact: true }).click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Сбросить демоданные' }).click();
+  await publicPage.locator('.gallery-main[src*="project-1"]').waitFor();
+  await page.goto(editUrl);
+  await page.getByText('Товар не найден.', { exact: true }).first().waitFor();
+
   await page.waitForLoadState('networkidle');
   assertNoApiRequests(requests, { catalogImages: true });
   assertNoExternalRequests(requests, stat.origin);
@@ -3141,16 +3306,133 @@ test('статика: каталог в демо-админке доступен
     favoritesKey: favoritesDemoKey,
   });
   await mobile.goto(stat.route('/admin/products'));
-  await mobile.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
-  await mobile.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  await waitForCardCount(mobile, 6, '.admin-product-card');
   await assertNoHorizontalOverflow(mobile, 'мобильный список товаров админки');
   await mobile.goto(stat.route('/admin/products/product-01'));
-  await mobile.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await mobile.getByLabel('Добавить фотографии').waitFor();
   await assertNoHorizontalOverflow(mobile, 'мобильная карточка товара админки');
-  await mobile.waitForLoadState('networkidle');
   assertNoApiRequests(mobileRequests, { catalogImages: true });
   assertNoExternalRequests(mobileRequests, stat.origin);
 });
+
+test('статика: сброс отклоняет сохранение из старой вкладки и незавершённую загрузку фото', { timeout: 60000 }, async (t) => {
+  const stat = await startStaticServer(t);
+  const { page: editor, context, requests, pageErrors } = await newPage(t, { favoritesKey: favoritesDemoKey });
+  const resetter = await context.newPage();
+  const contact = await context.newPage();
+  for (const page of [resetter, contact]) {
+    page.setDefaultTimeout(15000);
+    page.on('request', (request) => requests.push(request.url()));
+    page.on('pageerror', (error) => pageErrors.push(error));
+  }
+
+  await editor.goto(stat.route('/admin/products/product-01'));
+  const name = editor.getByLabel('Название товара');
+  const price = editor.getByLabel('Цена от, ₽');
+  const originalName = await name.inputValue();
+  const originalPrice = await price.inputValue();
+  const initial = await readDemoState(editor);
+  await name.fill('Название до сброса');
+  const save = editor.getByRole('button', { name: 'Сохранить товар' });
+  await save.click();
+  await editor.getByText('Изменения сохранены.').waitFor();
+  await price.fill('188881');
+
+  await contact.goto(stat.route('/contacts'));
+  await contact.getByLabel('Тема обращения').selectOption('project');
+  const submitRequest = contact.getByRole('button', { name: 'Создать демо-заявку' });
+
+  const png = await createImageFile(editor, { name: 'before-reset.png' });
+  await editor.evaluate(() => {
+    const decode = window.createImageBitmap;
+    window.createImageBitmap = (blob) => new Promise((resolve) => {
+      window.finishDemoImageDecode = () => {
+        window.createImageBitmap = decode;
+        resolve(decode(blob));
+      };
+    });
+  });
+  await editor.getByLabel('Добавить фотографии').setInputFiles(png);
+  await editor.waitForFunction(() => typeof window.finishDemoImageDecode === 'function');
+
+  await resetter.goto(stat.route('/admin'));
+  resetter.once('dialog', (dialog) => dialog.accept());
+  await resetter.getByRole('button', { name: 'Сбросить демоданные' }).click();
+  await resetter.getByText('Исходный каталог восстановлен. Демо-заявки и избранное очищены.').waitFor();
+  const afterReset = { ...initial, generation: initial.generation + 1 };
+  assert.deepEqual(await readDemoState(resetter), afterReset);
+
+  const conflict = 'Демоданные были сброшены. Обновите страницу и повторите действие.';
+  await editor.evaluate(() => window.finishDemoImageDecode());
+  await editor.locator('.admin-upload-errors').getByText(conflict, { exact: false }).waitFor();
+  assert.equal(await editor.getByText('Фотография загружена.', { exact: true }).count(), 0);
+  await save.click();
+  await editor.getByRole('alert').getByText(conflict, { exact: true }).waitFor();
+  assert.equal(await editor.getByText('Изменения сохранены.').count(), 0);
+  await submitRequest.click();
+  await contact.getByRole('alert').getByText(conflict, { exact: true }).waitFor();
+  assert.equal(await contact.locator('.request-success').count(), 0);
+  assert.deepEqual(await readDemoState(resetter), afterReset);
+
+  editor.once('dialog', (dialog) => dialog.accept());
+  await editor.reload();
+  assert.equal(await name.inputValue(), originalName);
+  assert.equal(await price.inputValue(), originalPrice, 'Черновик предыдущего поколения восстановился');
+  await price.fill('188882');
+  await save.click();
+  await editor.getByText('Изменения сохранены.').waitFor();
+  const saved = await readDemoState(resetter);
+  assert.equal(saved.generation, afterReset.generation);
+  assert.equal(saved.products[0].name, originalName);
+  assert.equal(saved.products[0].priceFrom, 188882);
+  assertNoApiRequests(requests, { catalogImages: true });
+  assertNoExternalRequests(requests, stat.origin);
+});
+
+test('статика: ошибки записи IndexedDB откатывают заявку и сброс без подтверждения успеха', { timeout: 60000 }, async (t) => {
+  const stat = await startStaticServer(t);
+  const { page, requests } = await newPage(t, { favoritesKey: favoritesDemoKey });
+  await page.goto(stat.route('/contacts'));
+  await page.getByLabel('Тема обращения').selectOption('project');
+  const initial = await readDemoState(page);
+  const submit = page.getByRole('button', { name: 'Создать демо-заявку' });
+
+  await failNextDemoWrite(page, 'quota');
+  await submit.click();
+  await page.getByRole('alert').getByText('В браузере закончилось место для демоданных.', { exact: false }).waitFor();
+  assert.equal(await page.locator('.request-success').count(), 0);
+  assert.deepEqual(await readDemoState(page), initial);
+
+  await submit.click();
+  await page.locator('.request-success').waitFor();
+  const beforeReset = await readDemoState(page);
+  assert.equal(beforeReset.requests.length, 1);
+  await page.goto(stat.route('/catalog'));
+  await page.getByRole('button', { name: /Избранное —/ }).first().click();
+  await page.goto(stat.route('/admin'));
+  const readFavorites = () => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), favoritesDemoKey);
+  const favorites = await readFavorites();
+  assert.equal(favorites.length, 1);
+
+  const reset = page.getByRole('button', { name: 'Сбросить демоданные' });
+  const success = page.getByText('Исходный каталог восстановлен. Демо-заявки и избранное очищены.');
+  await failNextDemoWrite(page, 'duplicate_key');
+  page.once('dialog', (dialog) => dialog.accept());
+  await reset.click();
+  await page.getByRole('alert').getByText('Не удалось открыть или сохранить демоданные.', { exact: false }).waitFor();
+  assert.equal(await success.count(), 0);
+  assert.deepEqual(await readDemoState(page), beforeReset);
+  assert.deepEqual(await readFavorites(), favorites);
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await reset.click();
+  await success.waitFor();
+  assert.deepEqual(await readDemoState(page), { ...initial, generation: beforeReset.generation + 1 });
+  await page.waitForFunction((key) => !(JSON.parse(localStorage.getItem(key)) ?? []).length, favoritesDemoKey);
+  assertNoApiRequests(requests, { catalogImages: true });
+  assertNoExternalRequests(requests, stat.origin);
+});
+
 
 // ---------------------------------------------------------------------------
 // Мобильный smoke

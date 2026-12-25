@@ -6,6 +6,7 @@ import { useResource } from '../data/use-resource';
 import { useUnsavedChanges } from '../data/unsaved-changes';
 import { validateCategoryFields } from '../domain/admin-catalog';
 import DataStatus from '../ui/DataStatus';
+import { useDemoGeneration } from '../ui/DemoWriteScope';
 
 const loadCategories = () => admin.listCategories();
 const createDraftKey = 'categories:new';
@@ -15,8 +16,8 @@ function categoryError(error, fallback) {
   return adminErrorMessage(error, fallback);
 }
 
-function readCreateDraft() {
-  const draft = readAdminDraft(createDraftKey);
+function readCreateDraft(generation) {
+  const draft = readAdminDraft(createDraftKey, generation);
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return null;
   return {
     name: typeof draft.name === 'string' ? draft.name : '',
@@ -24,25 +25,26 @@ function readCreateDraft() {
   };
 }
 
-function readEditDraft() {
-  const draft = readAdminDraft(editDraftKey);
+function readEditDraft(generation) {
+  const draft = readAdminDraft(editDraftKey, generation);
   if (!draft || typeof draft !== 'object' || Array.isArray(draft)) return null;
   if (typeof draft.id !== 'string' || typeof draft.name !== 'string' || typeof draft.slug !== 'string') return null;
   return { id: draft.id, name: draft.name, slug: draft.slug };
 }
 
 export default function AdminCategoriesPage() {
+  const generation = useDemoGeneration();
   const resource = useResource(loadCategories, 'categories');
   const [items, setItems] = useState(null);
   const list = items ?? resource.data ?? null;
 
-  const [initialCreateDraft] = useState(readCreateDraft);
+  const [initialCreateDraft] = useState(() => readCreateDraft(generation));
   const [name, setName] = useState(() => initialCreateDraft?.name ?? '');
   const [slug, setSlug] = useState(() => initialCreateDraft?.slug ?? '');
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
 
-  const [initialEditDraft] = useState(readEditDraft);
+  const [initialEditDraft] = useState(() => readEditDraft(generation));
   const [editingId, setEditingId] = useState(() => initialEditDraft?.id ?? null);
   const [editName, setEditName] = useState(() => initialEditDraft?.name ?? '');
   const [editSlug, setEditSlug] = useState(() => initialEditDraft?.slug ?? '');
@@ -84,15 +86,15 @@ export default function AdminCategoriesPage() {
   }, [busy, focusEditErrorsToken]);
 
   useEffect(() => {
-    if (createDirty) writeAdminDraft(createDraftKey, { name, slug });
+    if (createDirty) writeAdminDraft(createDraftKey, { name, slug }, generation);
     else clearAdminDraft(createDraftKey);
-  }, [createDirty, name, slug]);
+  }, [createDirty, name, slug, generation]);
 
   useEffect(() => {
     if (!list) return;
-    if (editDirty) writeAdminDraft(editDraftKey, { id: editingId, name: editName, slug: editSlug });
+    if (editDirty) writeAdminDraft(editDraftKey, { id: editingId, name: editName, slug: editSlug }, generation);
     else clearAdminDraft(editDraftKey);
-  }, [list, editDirty, editingId, editName, editSlug]);
+  }, [list, editDirty, editingId, editName, editSlug, generation]);
 
   useEffect(() => {
     if (!list || !editingId || editingItem) return;
@@ -126,7 +128,7 @@ export default function AdminCategoriesPage() {
   }
 
   async function rereadAfterConflict(error) {
-    if (!error || (error.status !== 409 && error.status !== 404)) return;
+    if (!error || error.code === 'demo_generation_conflict' || (error.status !== 409 && error.status !== 404)) return;
     try {
       setItems(await admin.listCategories());
     } catch {
@@ -152,7 +154,7 @@ export default function AdminCategoriesPage() {
       const created = await admin.createCategory({
         name: values.name,
         ...(values.slug ? { slug: values.slug } : {}),
-      });
+      }, { generation });
       setItems((current) => {
         const base = current ?? resource.data ?? [];
         return base.some((item) => item.id === created.id) ? base : [...base, created];
@@ -221,7 +223,7 @@ export default function AdminCategoriesPage() {
     if (!beginAction({ type: 'edit', id })) return;
     setStatusMessage('');
     try {
-      const updated = await admin.updateCategory(id, { name: values.name, slug: values.slug });
+      const updated = await admin.updateCategory(id, { name: values.name, slug: values.slug }, { generation });
       setItems((current) => {
         const base = current ?? resource.data ?? [];
         return base.map((item) => (item.id === updated.id ? updated : item));
@@ -255,7 +257,7 @@ export default function AdminCategoriesPage() {
     setActionError('');
     setStatusMessage('');
     try {
-      const ordered = await admin.reorderCategories(ids);
+      const ordered = await admin.reorderCategories(ids, { generation });
       setItems(ordered);
       setStatusMessage('Порядок категорий сохранён.');
     } catch (error) {
@@ -273,7 +275,7 @@ export default function AdminCategoriesPage() {
     setActionError('');
     setStatusMessage('');
     try {
-      await admin.deleteCategory(item.id);
+      await admin.deleteCategory(item.id, { generation });
       setItems((current) => (current ?? resource.data ?? []).filter((entry) => entry.id !== item.id));
       setStatusMessage('Категория удалена.');
     } catch (error) {

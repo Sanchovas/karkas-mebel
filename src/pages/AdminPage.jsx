@@ -1,5 +1,9 @@
+import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { admin } from '#admin-adapter';
+import { adminErrorMessage } from '../data/admin-contract';
+import { clearDemoAdminDrafts } from '../data/admin-drafts';
+import { useFavorites } from '../data/favorites';
 import { requestTopics } from '../data/requests';
 import { formatRequestDate, requestStatuses } from '../domain/admin-requests';
 import { useResource } from '../data/use-resource';
@@ -7,6 +11,52 @@ import DataStatus from '../ui/DataStatus';
 import Icon from '../ui/Icon';
 
 const loadOverview = () => admin.getOverview();
+
+function DemoPanel({ generation, onReset }) {
+  const { clear } = useFavorites();
+  const pendingRef = useRef(false);
+  const [pending, setPending] = useState(false);
+  const [result, setResult] = useState(null);
+
+  async function reset() {
+    if (generation === undefined || pendingRef.current || !window.confirm(
+      'Сбросить демоданные? Исходный каталог будет восстановлен, а ваши изменения, загруженные фотографии, заявки и избранное будут удалены из этого браузера.',
+    )) return;
+    pendingRef.current = true;
+    setPending(true);
+    setResult(null);
+    try {
+      await admin.resetDemo({ generation });
+      clear();
+      clearDemoAdminDrafts();
+      onReset();
+      setResult({ message: 'Исходный каталог восстановлен. Демо-заявки и избранное очищены.' });
+    } catch (error) {
+      setResult({ error: adminErrorMessage(error, 'Не удалось сбросить демоданные. Повторите попытку.') });
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="admin-panel admin-demo-panel" aria-labelledby="admin-demo-title">
+      <h2 id="admin-demo-title">Открытая демо-админка</h2>
+      <p>Вход свободный. Изменения каталога, фотографии и тестовые заявки хранятся в этом браузере и доступны после перезагрузки.</p>
+      <div className="tool-actions admin-demo-actions">
+        <Link className="tool-secondary admin-secondary-link" to="/catalog">
+          Открыть каталог <Icon name="arrow" />
+        </Link>
+        <button type="button" className="tool-secondary admin-danger" disabled={pending || generation === undefined}
+          onClick={reset}>
+          {pending ? 'Сбрасываем…' : 'Сбросить демоданные'}
+        </button>
+      </div>
+      {result?.error && <p className="tool-error admin-form-error" role="alert">{result.error}</p>}
+      {result?.message && <p className="admin-success" role="status">{result.message}</p>}
+    </section>
+  );
+}
 
 export default function AdminPage() {
   const resource = useResource(loadOverview, 'overview');
@@ -35,36 +85,11 @@ export default function AdminPage() {
         )}
       </div>
 
+      {admin.resetDemo && <DemoPanel generation={overview?.generation} onReset={resource.retry} />}
       {!overview ? (
         <DataStatus resource={resource} />
       ) : (
         <>
-          {admin.readOnly && (
-            <section className="admin-panel admin-demo-panel" aria-labelledby="admin-demo-title">
-              <h2 id="admin-demo-title">Открытая демо-админка</h2>
-              <p>
-                В статическом демо вход не требуется: раздел открыт без пароля и не обращается
-                к серверному API. Данные каталога доступны для просмотра.
-              </p>
-              <p>
-                Редактирование каталога, изображений и статусов заявок появится в интерактивном демо
-                на следующем этапе.
-              </p>
-              <div className="tool-actions admin-demo-actions">
-                <span className="admin-mode-badge">Демо-режим</span>
-                <Link className="tool-secondary admin-secondary-link" to="/admin/products">
-                  Открыть товары <Icon name="arrow" />
-                </Link>
-                <Link className="tool-secondary admin-secondary-link" to="/admin/requests">
-                  Открыть заявки <Icon name="arrow" />
-                </Link>
-                <Link className="tool-secondary admin-secondary-link" to="/catalog">
-                  Открыть каталог <Icon name="arrow" />
-                </Link>
-              </div>
-            </section>
-          )}
-
           <dl className="admin-stats" aria-label="Сводка по каталогу и заявкам">
             <div className="admin-stat">
               <dt>Категории</dt>

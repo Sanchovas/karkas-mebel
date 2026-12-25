@@ -17,6 +17,8 @@
  * @property {ProductImage[]} images Отсортированы, обложка первая
  *
  * @typedef {object} CatalogReader
+ * @property {() => Promise<number>} [getDemoGeneration] Поколение локальных данных при открытии формы
+ * @property {(listener: () => void) => () => void} [subscribe] Обновления локального каталога
  * @property {(signal?: AbortSignal) => Promise<Category[]>} listCategories
  * @property {(params?: URLSearchParams, signal?: AbortSignal) => Promise<Product[]>} listProducts
  * @property {(slug: string, signal?: AbortSignal) => Promise<Product | null>} getProduct

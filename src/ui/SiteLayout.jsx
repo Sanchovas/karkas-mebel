@@ -84,6 +84,7 @@ function SiteFooter() {
           <Link to="/favorites">Избранное</Link>
           {projectLinks.map(({ to, label }) => <Link key={to} to={to}>{label}</Link>)}
           <Link to="/contacts">Заявка</Link>
+          {import.meta.env.MODE === 'demo' && <Link to="/admin">Демо-админка</Link>}
           {links.map(({ section, label }) => (
             <HomeLink key={section} section={section}>{label}</HomeLink>
           ))}

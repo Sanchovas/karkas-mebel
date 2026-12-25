@@ -32,6 +32,7 @@ import AdminLayout from './ui/AdminLayout';
 import RequireAdmin from './ui/RequireAdmin';
 import SiteLayout from './ui/SiteLayout';
 import DataStatus from './ui/DataStatus';
+import DemoWriteScope from './ui/DemoWriteScope';
 
 const Router = import.meta.env.MODE === 'server' ? BrowserRouter : HashRouter;
 
@@ -62,7 +63,7 @@ function ProjectContent({ resource, Page }) {
 }
 
 function App() {
-  const resource = useResource(loadCatalog);
+  const resource = useResource(loadCatalog, undefined, catalog.subscribe);
   return (
     <FavoritesProvider products={resource.data?.products}>
       <ProjectFlowProvider>
@@ -87,12 +88,12 @@ function App() {
             <Route path="login" element={<AdminLoginPage />} />
             <Route element={<RequireAdmin />}>
               <Route index element={<AdminPage />} />
-              <Route path="products" element={<AdminProductsPage />} />
-              <Route path="products/new" element={<AdminProductEditPage />} />
-              <Route path="products/:id" element={<AdminProductEditPage />} />
-              <Route path="categories" element={<AdminCategoriesPage />} />
+              <Route path="products" element={<DemoWriteScope><AdminProductsPage /></DemoWriteScope>} />
+              <Route path="products/new" element={<DemoWriteScope><AdminProductEditPage /></DemoWriteScope>} />
+              <Route path="products/:id" element={<DemoWriteScope><AdminProductEditPage /></DemoWriteScope>} />
+              <Route path="categories" element={<DemoWriteScope><AdminCategoriesPage /></DemoWriteScope>} />
               <Route path="requests" element={<AdminRequestsPage />} />
-              <Route path="requests/:id" element={<AdminRequestPage />} />
+              <Route path="requests/:id" element={<DemoWriteScope><AdminRequestPage /></DemoWriteScope>} />
             </Route>
           </Route>
         </Routes>

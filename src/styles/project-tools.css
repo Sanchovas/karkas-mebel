@@ -228,7 +228,7 @@
 .test-contact { display: grid; gap: var(--space-1); }
 .test-contact span { color: var(--color-muted); }
 .request-summary .estimate-lines:not(:empty) { margin-block-start: var(--space-4); }
-.request-success { padding: var(--space-3); border-radius: var(--radius-control); background: var(--color-soft); color: var(--color-brand); }
+.request-success { padding: var(--space-3); border-radius: var(--radius-control); background: var(--color-soft); color: var(--color-brand); overflow-wrap: anywhere; }
 
 @media (max-width: 62rem) {
   .interior-choices { grid-template-columns: minmax(0, 1fr); }

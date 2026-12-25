@@ -38,7 +38,16 @@ export function FavoritesProvider({ products, children }) {
     setStoredIds((current) => toggleFavoriteId(current, id, products));
   }
 
-  return <FavoritesContext.Provider value={{ ids, toggle }}>{children}</FavoritesContext.Provider>;
+  function clear() {
+    setStoredIds([]);
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {
+      // Saving may be disabled in the current browser.
+    }
+  }
+
+  return <FavoritesContext.Provider value={{ ids, toggle, clear }}>{children}</FavoritesContext.Provider>;
 }
 
 export function useFavorites() {

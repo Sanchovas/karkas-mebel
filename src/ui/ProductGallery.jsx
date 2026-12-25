@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 export default function ProductGallery({ images }) {
-  const [selectedId, setSelectedId] = useState(images[0]?.id);
+  const [selectedId, setSelectedId] = useState(null);
   const active = images.find(({ id }) => id === selectedId) ?? images[0];
   if (!active) return <div className="product-no-photo">Фото пока нет</div>;
 

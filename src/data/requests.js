@@ -1,4 +1,4 @@
-import { calculateEstimate, isConfiguration } from '../domain/estimate.js';
+/** @import { calculateEstimate } from '../domain/estimate.js' */
 
 /**
  * @typedef {{type: string, facade: string, interior: string}} Configuration
@@ -17,28 +17,8 @@ import { calculateEstimate, isConfiguration } from '../domain/estimate.js';
  * @property {{kind: 'test', id: string}} contact
  * @property {RequestContext} context
  * @typedef {{id: string, createdAt: string, mode: 'demo' | 'server'}} RequestReceipt
- * @typedef {{create: (request: RequestInput) => Promise<RequestReceipt>}} RequestWriter
+ * @typedef {{create: (request: RequestInput, options?: {generation?: number}) => Promise<RequestReceipt>}} RequestWriter
  */
 
 export const testContact = { kind: 'test', id: 'preview@example.invalid' };
 export const requestTopics = { measurement: 'Замер', estimate: 'Расчёт стоимости', project: 'Обсуждение проекта' };
-
-let receiptNumber = 0;
-
-/** @type {RequestWriter} */
-export const demoRequests = {
-  async create(request) {
-    if (request?.version !== 1 || !Object.hasOwn(requestTopics, request.topic) ||
-        request.contact?.kind !== testContact.kind || request.contact.id !== testContact.id) {
-      throw new Error('Проверьте тему обращения и тестовый контакт.');
-    }
-
-    const { configuration, calculation, product } = request.context ?? {};
-    if (product && (!product.id || !product.name) ||
-        configuration && !isConfiguration(configuration) ||
-        calculation && !calculateEstimate(calculation.input)) {
-      throw new Error('Проверьте параметры проекта и сформируйте заявку заново.');
-    }
-    return { id: `DEMO-${++receiptNumber}`, createdAt: new Date().toISOString(), mode: 'demo' };
-  },
-};

@@ -19,7 +19,7 @@ async function loadProduct(slug, signal) {
 
 export default function ProductPage({ categories }) {
   const { slug } = useParams();
-  const resource = useResource(loadProduct, slug);
+  const resource = useResource(loadProduct, slug, catalog.subscribe);
   if (!resource.data) return <div className="container listing-page"><DataStatus resource={resource} /></div>;
   const { product, related } = resource.data;
   if (!product) return <NotFoundPage />;

@@ -12,6 +12,7 @@ import {
 } from '../domain/estimate';
 import { formatRubles } from '../domain/format';
 import { formatRequestDate, requestStatuses } from '../domain/admin-requests';
+import { useDemoGeneration } from '../ui/DemoWriteScope';
 
 function dimensionsText(dimensions) {
   const values = [dimensions?.width, dimensions?.height, dimensions?.depth];
@@ -30,6 +31,7 @@ function configurationLabels(value) {
 
 export default function AdminRequestPage() {
   const { id } = useParams();
+  const demoGeneration = useDemoGeneration();
   const [request, setRequest] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -85,7 +87,7 @@ export default function AdminRequestPage() {
     setStatusMessage('');
     setStatusError('');
     try {
-      const updated = await admin.updateRequestStatus(requestId, statusDraft);
+      const updated = await admin.updateRequestStatus(requestId, statusDraft, { generation: demoGeneration });
       if (!mountedRef.current || generation !== generationRef.current || idRef.current !== requestId) return;
       setRequest(updated);
       setStatusDraft(updated.status);

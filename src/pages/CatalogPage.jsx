@@ -27,7 +27,7 @@ function CatalogListing({ categories, category }) {
   const preservedSearch = writeCatalogFilters(filters).toString();
   const query = new URLSearchParams(preservedSearch);
   if (category) query.set('category', category.slug);
-  const resource = useResource(loadResults, query.toString());
+  const resource = useResource(loadResults, query.toString(), catalog.subscribe);
 
   const results = resource.data;
   const title = category?.name ?? 'Каталог мебели';

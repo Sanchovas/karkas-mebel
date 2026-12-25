@@ -5,6 +5,7 @@ import { adminErrorMessage } from '../data/admin-contract';
 import { useResource } from '../data/use-resource';
 import { formatRubles } from '../domain/format';
 import DataStatus from '../ui/DataStatus';
+import { useDemoGeneration } from '../ui/DemoWriteScope';
 import Icon from '../ui/Icon';
 
 async function loadProducts() {
@@ -21,6 +22,7 @@ function normalizeText(text) {
 
 export default function AdminProductsPage() {
   const location = useLocation();
+  const generation = useDemoGeneration();
   const resource = useResource(loadProducts, 'products');
   const [items, setItems] = useState(null);
   const [query, setQuery] = useState('');
@@ -44,7 +46,7 @@ export default function AdminProductsPage() {
     setStatusMessage('');
     setItems(previous.map((item) => (item.id === product.id ? { ...item, visible } : item)));
     try {
-      const updated = await admin.updateProduct(product.id, { visible });
+      const updated = await admin.updateProduct(product.id, { visible }, { generation });
       setItems((current) => (current ?? []).map((item) => (item.id === updated.id ? updated : item)));
       setStatusMessage(visible
         ? `Товар «${updated.name}» опубликован на сайте.`

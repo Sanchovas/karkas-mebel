@@ -5,6 +5,7 @@ import { adminErrorMessage } from '../data/admin-contract';
 import { useUnsavedChanges } from '../data/unsaved-changes';
 import { adminLimits, validateImageAltFields } from '../domain/admin-catalog';
 import { prepareImageFile, validateImageSourceFile } from '../domain/admin-images';
+import { useDemoGeneration } from './DemoWriteScope';
 
 const acceptValue = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
 
@@ -22,12 +23,13 @@ export default function AdminProductImages({
   onImagesChange,
   readOnly = false,
 }) {
+  const generation = useDemoGeneration();
   const [status, setStatus] = useState('');
   const [actionError, setActionError] = useState('');
   const [uploadErrors, setUploadErrors] = useState([]);
   const altDraftKey = `product-images:${productId}`;
   const [altDrafts, setAltDrafts] = useState(() => {
-    const stored = readAdminDraft(altDraftKey);
+    const stored = readAdminDraft(altDraftKey, generation);
     if (!stored || typeof stored !== 'object' || Array.isArray(stored)) return {};
     const restored = {};
     for (const [id, value] of Object.entries(stored)) {
@@ -54,9 +56,9 @@ export default function AdminProductImages({
   const dirtyAltSignature = JSON.stringify(dirtyAltDrafts);
 
   useEffect(() => {
-    if (altDirty) writeAdminDraft(altDraftKey, dirtyAltDrafts);
+    if (altDirty) writeAdminDraft(altDraftKey, dirtyAltDrafts, generation);
     else clearAdminDraft(altDraftKey);
-  }, [altDraftKey, altDirty, dirtyAltSignature]);
+  }, [altDraftKey, altDirty, dirtyAltSignature, generation]);
 
   useUnsavedChanges({
     dirty: altDirty,
@@ -162,7 +164,7 @@ export default function AdminProductImages({
           name, index: index + 1, total: files.length, phase: 'upload', previewUrl,
         });
         try {
-          const uploaded = await admin.uploadImage(productId, prepared.blob);
+          const uploaded = await admin.uploadImage(productId, prepared.blob, { generation });
           if (!mountedRef.current) break;
           current = [...current, uploaded];
           uploadedCount += 1;
@@ -172,6 +174,10 @@ export default function AdminProductImages({
             name,
             message: adminErrorMessage(error, 'Не удалось загрузить фотографию. Повторите попытку.'),
           });
+          if (error?.code === 'demo_generation_conflict') {
+            uploadedCount = 0;
+            break;
+          }
         } finally {
           releasePreviewUrl(previewUrl);
         }
@@ -208,7 +214,7 @@ export default function AdminProductImages({
       });
     }
     try {
-      const updated = await admin.updateImageAlt(productId, image.id, values.alt);
+      const updated = await admin.updateImageAlt(productId, image.id, values.alt, { generation });
       if (!mountedRef.current) return;
       onImagesChange(images.map((item) => (item.id === updated.id ? updated : item)));
       setAltDrafts((current) => ({ ...current, [image.id]: updated.alt }));
@@ -228,7 +234,7 @@ export default function AdminProductImages({
     if (readOnly || !acquire('reorder')) return;
     resetFeedback();
     try {
-      const ordered = await admin.reorderImages(productId, nextImages.map((item) => item.id));
+      const ordered = await admin.reorderImages(productId, nextImages.map((item) => item.id), { generation });
       if (!mountedRef.current) return;
       onImagesChange(ordered);
       setStatus(successMessage);
@@ -267,7 +273,7 @@ export default function AdminProductImages({
     if (!acquire('delete', image.id)) return;
     resetFeedback();
     try {
-      await admin.deleteImage(productId, image.id);
+      await admin.deleteImage(productId, image.id, { generation });
       if (!mountedRef.current) return;
       onImagesChange(images.filter((item) => item.id !== image.id));
       setAltDrafts((current) => {
