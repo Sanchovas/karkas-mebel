@@ -5,6 +5,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 
 export const defaultPort = 3000;
 export const assetDirectory = resolve(root, 'assets');
+export const uploadDirectory = resolve(assetDirectory, 'uploads');
 export const frontendDirectory = resolve(root, 'dist-server');
 
 function isLoopbackHost(host) {
@@ -36,6 +37,10 @@ export function resolveDatabasePath(env = process.env) {
   return resolve(root, env.DATABASE_PATH || 'var/karkas.sqlite');
 }
 
+export function resolveUploadDirectory(env = process.env) {
+  return env.UPLOAD_DIRECTORY ? resolve(root, env.UPLOAD_DIRECTORY) : uploadDirectory;
+}
+
 export function readConfig(env = process.env) {
   const port = Number(env.PORT ?? defaultPort);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -58,6 +63,7 @@ export function readConfig(env = process.env) {
     port,
     host,
     databasePath: resolveDatabasePath(env),
+    uploadDirectory: resolveUploadDirectory(env),
     cookieSecure,
     appOrigin,
   };

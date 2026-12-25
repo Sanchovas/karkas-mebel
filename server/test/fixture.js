@@ -19,6 +19,10 @@ export async function listen(app) {
 export async function fixture(t, options = { frontend: null }) {
   const directory = await mkdtemp(join(tmpdir(), 'karkas-test-'));
   const path = join(directory, 'test.sqlite');
+  const appOptions = {
+    ...options,
+    uploadDirectory: options.uploadDirectory ?? join(directory, 'uploads'),
+  };
   let running;
 
   async function stop() {
@@ -31,8 +35,9 @@ export async function fixture(t, options = { frontend: null }) {
   async function start() {
     const db = openDatabase(path);
     try {
-      const { url, stop } = await listen(createApp(db, options));
-      running = { db, url, stop };
+      const app = createApp(db, appOptions);
+      const { url, stop } = await listen(app);
+      running = { db, url, stop, app };
     } catch (error) {
       db.close();
       throw error;
@@ -45,5 +50,12 @@ export async function fixture(t, options = { frontend: null }) {
     await rm(directory, { recursive: true, force: true });
   });
   await start();
-  return { path, get db() { return running.db; }, get url() { return running.url; }, start, stop };
+  return {
+    path,
+    get db() { return running.db; },
+    get url() { return running.url; },
+    get app() { return running.app; },
+    start,
+    stop,
+  };
 }

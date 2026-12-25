@@ -1,4 +1,4 @@
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../data/auth';
 import { adminLoginPath } from '../domain/admin';
 
@@ -8,7 +8,7 @@ export default function RequireAdmin({ children }) {
 
   if (status === 'loading' || status === 'idle') {
     return (
-      <div className="container admin-state">
+      <div className="admin-state">
         <p role="status">Проверяем сессию…</p>
       </div>
     );
@@ -16,9 +16,9 @@ export default function RequireAdmin({ children }) {
 
   if (status === 'error') {
     return (
-      <div className="container admin-state">
+      <div className="admin-state">
         <p className="eyebrow">Администрирование</p>
-        <h1>Панель недоступна</h1>
+        <h1 tabIndex={-1}>Панель недоступна</h1>
         <p role="alert">{error?.message || 'Не удалось проверить сессию. Повторите попытку.'}</p>
         <button type="button" className="button" onClick={() => { restore().catch(() => {}); }}>
           Повторить
@@ -32,5 +32,5 @@ export default function RequireAdmin({ children }) {
     return <Navigate to={adminLoginPath(from)} replace state={notice ? { notice } : undefined} />;
   }
 
-  return children;
+  return children ?? <Outlet />;
 }

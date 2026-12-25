@@ -16,7 +16,7 @@
     "start": "node server/index.js",
     "start:api": "node server/index.js --api-only",
     "admin:create": "node server/scripts/create-admin.js",
-    "test": "node --test server/test/api.test.js server/test/domain.test.js server/test/auth.test.js",
+    "test": "node --test server/test/api.test.js server/test/domain.test.js server/test/auth.test.js server/test/admin.test.js",
     "test:browser": "npm run build && npm run build:server && node --test server/test/browser.test.js"
   },
   "dependencies": {
@@ -24,7 +24,8 @@
     "express": "^5.3.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "react-router-dom": "^7.9.4"
+    "react-router-dom": "^7.9.4",
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^5.1.1",

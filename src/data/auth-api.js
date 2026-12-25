@@ -1,8 +1,14 @@
 import { AuthError } from './auth-contract.js';
+import {
+  beginSessionChange,
+  clearCsrfTokenIfCurrent,
+  currentSessionVersion,
+  endSession,
+  getCsrfToken,
+  setCsrfTokenIfCurrent,
+} from './auth-token.js';
 
 const unavailableMessage = 'Сервер недоступен. Повторите попытку.';
-let csrfToken = null;
-let sessionVersion = 0;
 
 export const initialSession = null;
 
@@ -59,15 +65,15 @@ function parseSession(data) {
 /** @type {import('./auth-contract.js').AuthAdapter} */
 export const auth = {
   async getSession() {
-    const version = sessionVersion;
+    const version = currentSessionVersion();
     try {
       const { data } = await request('/auth/session');
       const session = parseSession(data);
-      if (version === sessionVersion) csrfToken = session.csrfToken;
+      setCsrfTokenIfCurrent(session.csrfToken, version);
       return session;
     } catch (error) {
       if (error instanceof AuthError && error.status === 401) {
-        if (version === sessionVersion) csrfToken = null;
+        clearCsrfTokenIfCurrent(version);
         return { authenticated: false };
       }
       throw error;
@@ -75,14 +81,13 @@ export const auth = {
   },
 
   async login({ email, password }) {
-    const version = ++sessionVersion;
-    csrfToken = null;
+    const version = beginSessionChange();
     const { data } = await request('/auth/login', {
       method: 'POST',
       body: { email, password },
     });
     const session = parseSession(data);
-    if (version === sessionVersion) csrfToken = session.csrfToken;
+    setCsrfTokenIfCurrent(session.csrfToken, version);
     return session;
   },
 
@@ -90,15 +95,13 @@ export const auth = {
     try {
       await request('/auth/logout', {
         method: 'POST',
-        headers: csrfToken ? { 'X-CSRF-Token': csrfToken } : {},
+        headers: getCsrfToken() ? { 'X-CSRF-Token': getCsrfToken() } : {},
       });
-      sessionVersion += 1;
-      csrfToken = null;
+      endSession();
       return { expired: false };
     } catch (error) {
       if (error instanceof AuthError && error.status === 401) {
-        sessionVersion += 1;
-        csrfToken = null;
+        endSession();
         return { expired: true };
       }
       throw error;

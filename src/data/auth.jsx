@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { auth as authAdapter, initialSession } from '#auth-adapter';
+import { setAdminUnauthorizedHandler } from './admin-session';
 
 const AuthContext = createContext(null);
 
@@ -57,6 +58,23 @@ export function AuthProvider({ children }) {
       mountedRef.current = false;
     };
   }, [restore]);
+
+  useEffect(() => {
+    setAdminUnauthorizedHandler(() => {
+      if (!mountedRef.current) return;
+      setState((current) => {
+        if (current.demo) return current;
+        return {
+          status: 'unauthenticated',
+          admin: null,
+          demo: false,
+          error: null,
+          notice: 'Сессия истекла. Войдите снова.',
+        };
+      });
+    });
+    return () => setAdminUnauthorizedHandler(null);
+  }, []);
 
   const login = useCallback(async (credentials) => {
     const session = await authAdapter.login(credentials);

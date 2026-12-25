@@ -12,6 +12,7 @@ import './styles/admin.css';
 import { catalog } from '#data-adapter';
 import { useResource } from './data/use-resource';
 import { AuthProvider } from './data/auth';
+import { UnsavedChangesProvider } from './data/unsaved-changes';
 import { FavoritesProvider } from './data/favorites';
 import { ProjectFlowProvider } from './data/project-flow';
 import CatalogPage from './pages/CatalogPage';
@@ -21,6 +22,11 @@ import NotFoundPage from './pages/NotFoundPage';
 import ProductPage from './pages/ProductPage';
 import AdminLoginPage from './pages/AdminLoginPage';
 import AdminPage from './pages/AdminPage';
+import AdminCategoriesPage from './pages/AdminCategoriesPage';
+import AdminProductsPage from './pages/AdminProductsPage';
+import AdminProductEditPage from './pages/AdminProductEditPage';
+import AdminRequestsPage from './pages/AdminRequestsPage';
+import AdminRequestPage from './pages/AdminRequestPage';
 import { CalculatorPage, ConfiguratorPage, ContactsPage } from './pages/ProjectPages';
 import AdminLayout from './ui/AdminLayout';
 import RequireAdmin from './ui/RequireAdmin';
@@ -79,7 +85,15 @@ function App() {
           </Route>
           <Route path="admin" element={<AdminLayout />}>
             <Route path="login" element={<AdminLoginPage />} />
-            <Route index element={<RequireAdmin><AdminPage /></RequireAdmin>} />
+            <Route element={<RequireAdmin />}>
+              <Route index element={<AdminPage />} />
+              <Route path="products" element={<AdminProductsPage />} />
+              <Route path="products/new" element={<AdminProductEditPage />} />
+              <Route path="products/:id" element={<AdminProductEditPage />} />
+              <Route path="categories" element={<AdminCategoriesPage />} />
+              <Route path="requests" element={<AdminRequestsPage />} />
+              <Route path="requests/:id" element={<AdminRequestPage />} />
+            </Route>
           </Route>
         </Routes>
       </ProjectFlowProvider>
@@ -90,9 +104,11 @@ function App() {
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <Router>
-      <AuthProvider>
-        <App />
-      </AuthProvider>
+      <UnsavedChangesProvider>
+        <AuthProvider>
+          <App />
+        </AuthProvider>
+      </UnsavedChangesProvider>
     </Router>
   </React.StrictMode>,
 );

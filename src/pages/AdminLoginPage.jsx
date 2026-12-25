@@ -6,9 +6,8 @@ import { safeAdminRedirect, validateLoginForm } from '../domain/admin';
 import Icon from '../ui/Icon';
 
 const credentials = [
-  ['Вход по паролю', 'Серверная сессия администратора действует 12 часов.'],
-  ['Защищённые запросы', 'Изменяющие действия подтверждаются CSRF-токеном в памяти.'],
-  ['Восстановление сессии', 'После перезагрузки доступ проверяется заново через сервер.'],
+  ['Доступ по паролю', 'Раздел открыт только администратору.'],
+  ['Сессия на 12 часов', 'После окончания срока нужно войти снова.'],
 ];
 
 export default function AdminLoginPage() {
@@ -19,6 +18,7 @@ export default function AdminLoginPage() {
   const next = safeAdminRedirect(new URLSearchParams(location.search).get('next'));
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [pending, setPending] = useState(false);
@@ -77,9 +77,9 @@ export default function AdminLoginPage() {
       <div className="container admin-auth-inner">
         <div className="admin-auth-panel">
           <p className="eyebrow">Администрирование</p>
-          <h1 id="admin-login-title">Вход в панель управления</h1>
+          <h1 id="admin-login-title" tabIndex={-1}>Вход в панель управления</h1>
           <p className="admin-lead">
-            Введите e-mail и пароль администратора, чтобы открыть защищённый раздел КАРКАС 2.0.
+            Введите e-mail и пароль администратора.
           </p>
           {notice && <p className="admin-notice" role="status">{notice}</p>}
           <form className="tool-controls admin-form" noValidate aria-busy={pending} onSubmit={submit}>
@@ -93,16 +93,25 @@ export default function AdminLoginPage() {
                 <small className="tool-error" id="admin-email-error">{fieldErrors.email}</small>
               )}
             </label>
-            <label className="tool-field">
-              Пароль
-              <input ref={passwordRef} type="password" name="password" autoComplete="current-password"
-                value={password} disabled={pending} aria-invalid={fieldErrors.password ? 'true' : undefined}
-                aria-describedby={fieldErrors.password ? 'admin-password-error' : undefined}
-                onChange={(event) => updatePassword(event.target.value)} />
+            <div className="tool-field">
+              <label htmlFor="admin-login-password">Пароль</label>
+              <div className="admin-password-field">
+                <input ref={passwordRef} id="admin-login-password"
+                  type={showPassword ? 'text' : 'password'} name="password" autoComplete="current-password"
+                  value={password} disabled={pending} aria-invalid={fieldErrors.password ? 'true' : undefined}
+                  aria-describedby={fieldErrors.password ? 'admin-password-error' : undefined}
+                  onChange={(event) => updatePassword(event.target.value)} />
+                <button type="button" className="admin-password-toggle" disabled={pending}
+                  aria-label={showPassword ? 'Скрыть символы пароля' : 'Показать символы пароля'}
+                  aria-pressed={showPassword}
+                  onClick={() => setShowPassword((value) => !value)}>
+                  {showPassword ? 'Скрыть' : 'Показать'}
+                </button>
+              </div>
               {fieldErrors.password && (
                 <small className="tool-error" id="admin-password-error">{fieldErrors.password}</small>
               )}
-            </label>
+            </div>
             {formError && <p className="tool-error admin-form-error" role="alert">{formError}</p>}
             <div className="tool-actions">
               <button type="submit" className="button admin-submit" disabled={pending}>
@@ -116,8 +125,7 @@ export default function AdminLoginPage() {
           <p className="eyebrow">Закрытый раздел</p>
           <h2 id="admin-aside-title">Управление каталогом</h2>
           <p>
-            Административная область предназначена для работы с каталогом, изображениями и заявками.
-            В текущей версии доступны вход и оболочка раздела.
+            Категории, товары, фотографии и заявки в одном разделе.
           </p>
           <ul className="admin-aside-list">
             {credentials.map(([title, description]) => (

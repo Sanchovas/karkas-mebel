@@ -111,12 +111,15 @@ test('migration 003 applies once, preserves existing data and does not seed an a
   try {
     const migrations = db.prepare('SELECT filename FROM schema_migrations ORDER BY filename').all()
       .map(({ filename }) => filename);
-    assert.deepEqual(migrations, ['001-initial.sql', '002-updated-at-triggers.sql', '003-admin-auth.sql']);
+    assert.deepEqual(migrations, [
+      '001-initial.sql', '002-updated-at-triggers.sql', '003-admin-auth.sql',
+      '004-admin-panel.sql', '005-requests-cursor-indexes.sql',
+    ]);
     assert.equal(db.prepare('SELECT name FROM categories WHERE id = ?').get('legacy-cat').name, 'Старая категория');
     assert.equal(db.prepare('SELECT count(*) AS total FROM admins').get().total, 0);
     assert.equal(db.prepare('SELECT count(*) AS total FROM admin_sessions').get().total, 0);
     initializeDatabase(db);
-    assert.equal(db.prepare('SELECT count(*) AS total FROM schema_migrations').get().total, 3);
+    assert.equal(db.prepare('SELECT count(*) AS total FROM schema_migrations').get().total, 5);
   } finally {
     db.close();
   }
@@ -445,7 +448,14 @@ test('protected routes require session, CSRF token and matching origin; logout r
 
   const overview = await request(f.url, '/overview', { cookie: cookie.pair });
   assert.equal(overview.status, 200);
-  assert.deepEqual(await overview.json(), { mode: 'server', sections: [] });
+  assert.deepEqual(await overview.json(), {
+    mode: 'server',
+    sections: [],
+    counts: {
+      categories: 3, products: 6, visibleProducts: 6, hiddenProducts: 0, requests: 0, newRequests: 0,
+    },
+    recentRequests: [],
+  });
 
   assert.equal((await request(f.url, '/auth/logout', { method: 'POST', cookie: cookie.pair })).status, 403);
   assert.equal((await request(f.url, '/auth/logout', {

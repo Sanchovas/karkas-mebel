@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-server/
+assets/uploads/
 *.local
 var/
 *.sqlite

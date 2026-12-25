@@ -164,10 +164,31 @@ async function getFreePort() {
   return port;
 }
 
+async function uploadDirectorySnapshot(directory) {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true });
+    return entries.map((entry) => {
+      const stats = statSync(join(directory, entry.name));
+      return {
+        name: entry.name,
+        directory: entry.isDirectory(),
+        size: stats.size,
+        mtimeMs: stats.mtimeMs,
+      };
+    }).sort((left, right) => left.name.localeCompare(right.name));
+  } catch (error) {
+    if (error?.code === 'ENOENT') return null;
+    throw error;
+  }
+}
+
 async function startServer(t) {
   assert.ok(existsSync(join(root, 'dist-server', 'index.html')), 'Нет сборки dist-server. Запустите npm run build:server.');
   const directory = await mkdtemp(join(tmpdir(), 'karkas-browser-server-'));
   const dbPath = join(directory, 'browser.sqlite');
+  const uploadsPath = join(directory, 'uploads');
+  const defaultUploads = join(root, 'assets', 'uploads');
+  const defaultUploadsSnapshot = await uploadDirectorySnapshot(defaultUploads);
   const port = await getFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   let output = '';
@@ -178,6 +199,7 @@ async function startServer(t) {
       PORT: String(port),
       HOST: '127.0.0.1',
       DATABASE_PATH: dbPath,
+      UPLOAD_DIRECTORY: uploadsPath,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -193,6 +215,11 @@ async function startServer(t) {
   t.after(async () => {
     await stop();
     await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    assert.deepEqual(
+      await uploadDirectorySnapshot(defaultUploads),
+      defaultUploadsSnapshot,
+      'Браузерный тест изменил общий каталог загрузок assets/uploads',
+    );
   });
 
   const deadline = Date.now() + 15000;
@@ -222,6 +249,7 @@ async function startServer(t) {
   return {
     baseUrl,
     dbPath,
+    uploadsPath,
     openDb() {
       return new DatabaseSync(dbPath, { enableForeignKeyConstraints: true, timeout: 5000 });
     },
@@ -438,6 +466,52 @@ async function loginThroughUi(page, email = adminEmail, password = adminPassword
   });
   await page.getByRole('button', { name: 'Войти', exact: true }).click();
   return responsePromise;
+}
+
+async function createImageFile(page, {
+  name, type = 'image/png', width = 64, height = 48, quality = 0.9,
+}) {
+  const base64 = await page.evaluate(({ width, height, type, quality }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    const gradient = context.createLinearGradient(0, 0, width, height);
+    gradient.addColorStop(0, '#2f6b4f');
+    gradient.addColorStop(1, '#d8e6d6');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, width, height);
+    context.fillStyle = '#ffffff';
+    context.fillRect(
+      Math.floor(width / 4), Math.floor(height / 4),
+      Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2)),
+    );
+    const dataUrl = canvas.toDataURL(type, quality);
+    return dataUrl.slice(dataUrl.indexOf(',') + 1);
+  }, { width, height, type, quality });
+  return { name, mimeType: type, buffer: Buffer.from(base64, 'base64') };
+}
+
+function collectUploadResponses(page, count, pathname) {
+  return new Promise((resolve) => {
+    const responses = [];
+    const onResponse = (response) => {
+      if (response.request().method() !== 'POST') return;
+      if (new URL(response.url()).pathname !== pathname) return;
+      responses.push(response);
+      if (responses.length === count) {
+        page.off('response', onResponse);
+        resolve(responses);
+      }
+    };
+    page.on('response', onResponse);
+  });
+}
+
+async function adminPhotoSources(page) {
+  return page.locator('.admin-photo-item:not(.admin-photo-uploading) img').evaluateAll(
+    (images) => images.map((image) => image.getAttribute('src')),
+  );
 }
 
 async function fillCatalogFilters(page, values) {
@@ -1338,6 +1412,1485 @@ test('сервер: поздний ответ проверки сессии не
   assertNoExternalRequests(requests, server.baseUrl);
 });
 
+test('сервер: управление категориями и товарами, скрытие и защищённый просмотр фото', { timeout: 150000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+  const mutations = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/admin/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) {
+      mutations.push({ method: request.method(), path: url.pathname, headers: request.headers() });
+    }
+  });
+
+  await page.goto(`${server.baseUrl}/admin`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  const loginResponse = await loginThroughUi(page);
+  const loginBody = await loginResponse.json();
+  await page.waitForURL((url) => url.pathname === '/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  for (const label of ['Обзор', 'Товары', 'Категории', 'Заявки']) {
+    assert.equal(await nav.getByRole('link', { name: label, exact: true }).count(), 1, label);
+  }
+  await page.waitForFunction(() => document.querySelectorAll('.admin-stat dd').length === 6);
+  assert.deepEqual(await page.locator('.admin-stat dd').allTextContents(), ['3', '6', '6', '0', '0', '0']);
+
+  // Категории
+  await nav.getByRole('link', { name: 'Категории', exact: true }).click();
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
+
+  const builtCategory = page.locator('.admin-category-item').filter({ hasText: 'Встроенные шкафы' });
+  assert.equal(await builtCategory.getByRole('button', { name: 'Удалить' }).isDisabled(), true);
+
+  await page.getByLabel('Название категории').fill('Столы');
+  const createCategoryResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/categories';
+  });
+  await page.getByRole('button', { name: 'Добавить категорию' }).click();
+  assert.equal((await createCategoryResponse).status(), 201);
+  await page.getByText('Категория добавлена.').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 4);
+
+  let newCategory = page.locator('.admin-category-item').filter({ hasText: 'Столы' });
+  assert.ok(normalize(await newCategory.innerText()).includes('Адрес: /catalog/stoly'));
+  await newCategory.getByRole('button', { name: 'Переименовать' }).click();
+  const editingCategory = page.locator('.admin-category-item').filter({
+    has: page.getByRole('button', { name: 'Сохранить', exact: true }),
+  });
+  await editingCategory.getByLabel('Название категории').fill('Столы и стулья');
+  const saveCategoryResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH' && url.pathname.startsWith('/api/admin/categories/');
+  });
+  await editingCategory.getByRole('button', { name: 'Сохранить', exact: true }).click();
+  assert.equal((await saveCategoryResponse).status(), 200);
+  await page.getByText('Категория сохранена.').waitFor();
+  newCategory = page.locator('.admin-category-item').filter({ hasText: 'Столы и стулья' });
+  assert.ok(normalize(await newCategory.innerText()).includes('Адрес: /catalog/stoly'));
+
+  const reorderResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PUT' && url.pathname === '/api/admin/categories/order';
+  });
+  await newCategory.getByRole('button', { name: /Переместить категорию «Столы и стулья» выше/ }).click();
+  assert.equal((await reorderResponse).status(), 200);
+  await page.getByText('Порядок категорий сохранён.').waitFor();
+  assert.deepEqual(
+    await page.locator('.admin-category-info h2').allTextContents(),
+    ['Встроенные шкафы', 'Гардеробные', 'Столы и стулья', 'Стеллажи и ТВ-зоны'],
+  );
+
+  let deleteDialog = '';
+  page.once('dialog', async (dialog) => {
+    deleteDialog = dialog.message();
+    await dialog.accept();
+  });
+  const deleteCategoryResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'DELETE' && url.pathname.startsWith('/api/admin/categories/');
+  });
+  await newCategory.getByRole('button', { name: 'Удалить' }).click();
+  assert.equal((await deleteCategoryResponse).status(), 204);
+  assert.ok(deleteDialog.includes('Столы и стулья'));
+  await page.getByText('Категория удалена.').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
+
+  // Товары: фильтры и создание
+  await nav.getByRole('link', { name: 'Товары', exact: true }).click();
+  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  await page.locator('select[name=category]').selectOption('category-walk');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 2);
+  await page.locator('select[name=category]').selectOption('');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+
+  await page.getByRole('link', { name: /Добавить товар/ }).first().click();
+  await page.getByRole('heading', { name: 'Новый товар', exact: true }).waitFor();
+  await page.getByText('Сохраните товар, чтобы добавить фотографии.').waitFor();
+  assert.equal(await page.getByLabel('Добавить фотографии').count(), 0);
+  await page.getByLabel('Название товара').fill('Тестовый комод');
+  await page.locator('select[name=product-category]').selectOption('category-built');
+  await page.getByLabel('Описание').fill('Комод для проверки управления каталогом.');
+  await page.getByLabel('Цена от, ₽').fill('99000');
+  await page.getByLabel('Ширина, мм').fill('1800');
+  await page.getByLabel('Высота, мм').fill('900');
+  await page.getByLabel('Глубина, мм').fill('500');
+  await page.getByLabel('ЛДСП', { exact: true }).check();
+  await page.getByRole('button', { name: 'Добавить характеристику' }).click();
+  await page.getByLabel('Название характеристики 1').fill('Фасады');
+  await page.getByLabel('Значение характеристики 1').fill('ЛДСП Egger');
+  assert.equal(await page.getByLabel('Показывать товар на сайте').isChecked(), false);
+
+  const createProductResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/products';
+  });
+  await page.getByRole('button', { name: 'Создать товар' }).click();
+  const createdResponse = await createProductResponse;
+  assert.equal(createdResponse.status(), 201);
+  const created = await createdResponse.json();
+  assert.equal(created.slug, 'testovyy-komod');
+  assert.equal(created.visible, false);
+  await page.waitForURL((url) => url.pathname === `/admin/products/${created.id}`);
+  await page.getByText('Товар создан и сохранён.').waitFor();
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Название товара').inputValue(), 'Тестовый комод');
+  assert.equal(await page.getByLabel('Показывать товар на сайте').isChecked(), false);
+  await page.getByRole('heading', { name: 'Фотографии' }).waitFor();
+  await page.getByText('Фотографии ещё не добавлены.').waitFor();
+  assert.equal((await fetch(`${server.baseUrl}/api/products/testovyy-komod`)).status, 404);
+
+  // Редактирование, порядок характеристик, публичность и валидация
+  await page.getByLabel('Цена от, ₽').fill('105000');
+  await page.getByLabel('Показывать товар на сайте').check();
+  await page.getByRole('button', { name: 'Добавить характеристику' }).click();
+  await page.getByLabel('Название характеристики 2').fill('Ручки');
+  await page.getByLabel('Значение характеристики 2').fill('Скрытые');
+  await page.getByRole('button', { name: 'Переместить характеристику 2 выше' }).click();
+  const saveProductResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH' && url.pathname === `/api/admin/products/${created.id}`;
+  });
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  assert.equal((await saveProductResponse).status(), 200);
+  await page.getByText('Изменения сохранены.').waitFor();
+  const publicProductResponse = await fetch(`${server.baseUrl}/api/products/testovyy-komod`);
+  assert.equal(publicProductResponse.status, 200);
+  const publicProduct = await publicProductResponse.json();
+  assert.equal(publicProduct.priceFrom, 105000);
+  assert.deepEqual(publicProduct.specifications.map(({ name }) => name), ['Ручки', 'Фасады']);
+
+  await page.getByLabel('Цена от, ₽').fill('100000001');
+  let unexpectedPatch = 0;
+  const patchCounter = (request) => {
+    if (request.method() === 'PATCH' && new URL(request.url()).pathname.startsWith('/api/admin/products/')) {
+      unexpectedPatch += 1;
+    }
+  };
+  page.on('request', patchCounter);
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await page.getByText('Цена должна быть целым числом от 0 до 100 000 000 ₽.').waitFor();
+  assert.equal(unexpectedPatch, 0);
+  page.off('request', patchCounter);
+
+  // Список: скрытие товаров и защищённый просмотр фото скрытого товара
+  page.once('dialog', async (dialog) => { await dialog.accept(); });
+  await page.getByRole('link', { name: 'К списку товаров' }).click();
+  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 7);
+
+  const customCard = page.locator('.admin-product-card').filter({ hasText: 'Тестовый комод' });
+  assert.equal(await customCard.getByLabel('Показывать «Тестовый комод» на сайте').isChecked(), true);
+  const hideCustomResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH' && url.pathname === `/api/admin/products/${created.id}`;
+  });
+  await customCard.getByLabel('Показывать «Тестовый комод» на сайте').uncheck();
+  assert.equal((await hideCustomResponse).status(), 200);
+  await page.getByText('Товар «Тестовый комод» скрыт с сайта.').waitFor();
+  assert.equal((await fetch(`${server.baseUrl}/api/products/testovyy-komod`)).status, 404);
+
+  const seedCard = page.locator('.admin-product-card').filter({ hasText: 'Встроенный шкаф в спальню' });
+  const hideSeedResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH' && url.pathname === '/api/admin/products/product-01';
+  });
+  await seedCard.getByLabel('Показывать «Встроенный шкаф в спальню» на сайте').uncheck();
+  assert.equal((await hideSeedResponse).status(), 200);
+  await page.getByText('Товар «Встроенный шкаф в спальню» скрыт с сайта.').waitFor();
+  assert.equal((await fetch(`${server.baseUrl}/api/products/vstroennyy-shkaf-v-spalnyu`)).status, 404);
+  assert.equal((await fetch(`${server.baseUrl}/catalog-images/project-1.webp`)).status, 404);
+
+  await seedCard.getByRole('link', { name: 'Встроенный шкаф в спальню' }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await page.locator('.admin-photo-item img').first().waitFor();
+  const photoSrc = await page.locator('.admin-photo-item img').first().getAttribute('src');
+  assert.equal(photoSrc, '/api/admin/products/product-01/images/image-01/content');
+  await assertImagesLoaded(page, '.admin-photo-item img');
+  assert.equal(
+    (await fetch(`${server.baseUrl}/api/admin/products/product-01/images/image-01/content`)).status,
+    401,
+  );
+  assert.equal((await fetch(`${server.baseUrl}/catalog-images/project-1.webp`)).status, 404);
+
+  // Удаление созданного товара
+  await page.getByRole('link', { name: 'К списку товаров' }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 7);
+  await page.locator('.admin-product-card').filter({ hasText: 'Тестовый комод' })
+    .getByRole('link', { name: 'Тестовый комод' }).click();
+  await page.waitForURL((url) => url.pathname === `/admin/products/${created.id}`);
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  let productDialog = '';
+  page.once('dialog', async (dialog) => {
+    productDialog = dialog.message();
+    await dialog.accept();
+  });
+  const deleteProductResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'DELETE' && url.pathname === `/api/admin/products/${created.id}`;
+  });
+  await page.getByRole('button', { name: 'Удалить товар' }).click();
+  assert.equal((await deleteProductResponse).status(), 204);
+  assert.ok(productDialog.includes('Тестовый комод'));
+  await page.waitForURL((url) => url.pathname === '/admin/products');
+  await page.getByText('Товар «Тестовый комод» удалён.').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  assert.equal((await fetch(`${server.baseUrl}/api/products/testovyy-komod`)).status, 404);
+
+  const csrfMutations = mutations.filter((item) => item.path !== '/api/admin/auth/login');
+  assert.ok(csrfMutations.length >= 8, 'Ожидаются изменяющие запросы администратора');
+  for (const item of csrfMutations) {
+    assert.equal(item.headers['x-csrf-token'], loginBody.csrfToken, `${item.method} ${item.path}`);
+  }
+  const storageDump = await page.evaluate(() => JSON.stringify({
+    local: { ...localStorage },
+    session: { ...sessionStorage },
+  }));
+  assert.equal(storageDump.includes(loginBody.csrfToken), false);
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: заявки — список, фильтры, карточка, смена статуса и обзор', { timeout: 90000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+  const mutations = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/admin/') && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) {
+      mutations.push({ method: request.method(), path: url.pathname, headers: request.headers() });
+    }
+  });
+  const calculationInput = {
+    type: 'built',
+    facade: 'cashmere',
+    interior: 'basic',
+    dimensions: { width: 3200, height: 2600, depth: 600 },
+    options: ['shelves'],
+  };
+  const estimate = calculateEstimate(calculationInput);
+  assert.ok(estimate);
+  const createRequest = async (body) => {
+    const response = await fetch(`${server.baseUrl}/api/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 201);
+    return response.json();
+  };
+  const measured = await createRequest({
+    version: 1,
+    topic: 'measurement',
+    contact: testContact,
+    context: {
+      product: { id: 'product-01', slug: 'vstroennyy-shkaf-v-spalnyu' },
+      configuration: { type: 'built', facade: 'cashmere', interior: 'basic' },
+      calculation: { input: calculationInput },
+    },
+  });
+  const project = await createRequest({
+    version: 1,
+    topic: 'project',
+    contact: testContact,
+    context: {},
+  });
+  await databaseRows(server, (db) => {
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run('2026-01-01T10:00:00.000Z', measured.id);
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?').run('2026-01-02T10:00:00.000Z', project.id);
+  });
+
+  await page.goto(`${server.baseUrl}/admin/requests`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  const loginResponse = await loginThroughUi(page);
+  const loginBody = await loginResponse.json();
+  await page.waitForURL((url) => url.pathname === '/admin/requests');
+  await page.getByRole('heading', { name: 'Заявки', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 2);
+  assert.deepEqual(
+    await page.locator('.admin-request-card .admin-request-info h2').allTextContents(),
+    ['Без изделия', 'Встроенный шкаф в спальню'],
+  );
+  assert.deepEqual(
+    await page.locator('.admin-request-card .admin-status').allTextContents(),
+    ['Новая', 'Новая'],
+  );
+  await page.getByText('Найдено заявок: 2').waitFor();
+
+  await page.locator('select[name=status]').selectOption('done');
+  await page.getByText('Заявок по выбранным условиям нет.').waitFor();
+  assert.equal(await page.locator('.admin-request-card').count(), 0);
+  await page.locator('select[name=status]').selectOption('');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 2);
+  await page.locator('select[name=topic]').selectOption('measurement');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 1);
+  assert.deepEqual(
+    await page.locator('.admin-request-card .admin-request-info h2').allTextContents(),
+    ['Встроенный шкаф в спальню'],
+  );
+  await page.locator('select[name=topic]').selectOption('');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 2);
+
+  await page.locator('.admin-request-card').filter({ hasText: 'Встроенный шкаф в спальню' })
+    .getByRole('link', { name: 'Встроенный шкаф в спальню' }).click();
+  await page.waitForURL((url) => url.pathname === `/admin/requests/${measured.id}`);
+  await page.getByRole('heading', { name: 'Заявка', exact: true }).waitFor();
+  await page.getByText('Замер', { exact: true }).waitFor();
+  const cardText = normalize(await page.locator('.admin-page').innerText());
+  for (const expected of [
+    'preview@example.invalid', 'Встроенный шкаф в спальню', '3200 × 2600 × 600 мм',
+    'ЛДСП', 'Встроенный шкаф', 'Кашемир серый Egger', 'Базовое',
+    'Материалы и раскрой', 'Фурнитура и наполнение', 'Доставка и монтаж',
+    formatRubles(estimate.total), '12 раб. дн.',
+  ]) {
+    assert.ok(cardText.includes(expected), `В карточке заявки нет «${expected}»`);
+  }
+  assert.equal(cardText.includes('pricingVersion'), false);
+  assert.equal(cardText.includes('legacy-v1'), false);
+  assert.equal(await page.locator('.admin-status').first().textContent(), 'Новая');
+
+  await page.locator('select[name=request-status]').selectOption('in_progress');
+  const statusResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH' && url.pathname === `/api/admin/requests/${measured.id}`;
+  });
+  await page.getByRole('button', { name: 'Сохранить статус' }).click();
+  const statusResponse = await statusResponsePromise;
+  assert.equal(statusResponse.status(), 200);
+  assert.equal(statusResponse.request().postDataJSON().status, 'in_progress');
+  await page.getByText('Статус заявки сохранён.').waitFor();
+  await page.waitForFunction(() => document.querySelector('.admin-status')?.textContent === 'В работе');
+  assert.equal(await page.getByRole('button', { name: 'Сохранить статус' }).isDisabled(), true);
+  const statusMutations = mutations.filter((item) => item.method === 'PATCH'
+    && item.path === `/api/admin/requests/${measured.id}`);
+  assert.equal(statusMutations.length, 1);
+  assert.equal(statusMutations[0].headers['x-csrf-token'], loginBody.csrfToken);
+  await databaseRows(server, (db) => {
+    assert.equal(db.prepare('SELECT status FROM requests WHERE id = ?').get(measured.id).status, 'in_progress');
+  });
+
+  await page.getByRole('link', { name: 'К списку заявок' }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/requests');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 2);
+  assert.equal(
+    await page.locator('.admin-request-card').filter({ hasText: 'Встроенный шкаф в спальню' })
+      .locator('.admin-status').textContent(),
+    'В работе',
+  );
+  await page.locator('select[name=status]').selectOption('new');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 1);
+  assert.equal(
+    await page.locator('.admin-request-card .admin-request-info h2').textContent(),
+    'Без изделия',
+  );
+  await page.locator('select[name=status]').selectOption('in_progress');
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 1);
+  assert.equal(
+    await page.locator('.admin-request-card .admin-request-info h2').textContent(),
+    'Встроенный шкаф в спальню',
+  );
+
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await nav.getByRole('link', { name: 'Обзор', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-stat dd').length === 6);
+  assert.deepEqual(
+    await page.locator('.admin-stat dd').allTextContents(),
+    ['3', '6', '6', '0', '2', '1'],
+  );
+  await page.getByRole('heading', { name: 'Последние заявки' }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-list-compact .admin-request-card').length === 2);
+  const recentText = await page.locator('.admin-request-list-compact').innerText();
+  assert.ok(normalize(recentText).includes('Встроенный шкаф в спальню'));
+  assert.ok(normalize(recentText).includes('В работе'));
+  assert.ok(normalize(recentText).includes('Без изделия'));
+
+  const requestsReloadPromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET'
+      && url.pathname === '/api/admin/requests'
+      && !url.searchParams.has('cursor');
+  });
+  await nav.getByRole('link', { name: 'Заявки', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/requests');
+  assert.equal((await requestsReloadPromise).status(), 200);
+  await page.getByRole('heading', { name: 'Заявки', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 2);
+  const fresh = await createRequest({
+    version: 1,
+    topic: 'measurement',
+    contact: testContact,
+    context: {
+      product: { id: 'product-02', slug: 'shkaf-v-prihozhuyu' },
+    },
+  });
+  await databaseRows(server, (db) => {
+    db.prepare('UPDATE requests SET created_at = ? WHERE id = ?')
+      .run('2026-01-03T10:00:00.000Z', fresh.id);
+    db.prepare("UPDATE requests SET status = 'canceled' WHERE id = ?").run(measured.id);
+  });
+  const refreshResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET'
+      && url.pathname === '/api/admin/requests'
+      && !url.searchParams.has('cursor');
+  });
+  await page.getByRole('button', { name: 'Обновить', exact: true }).click();
+  assert.equal((await refreshResponsePromise).status(), 200);
+  await page.waitForFunction(() => document.querySelectorAll('.admin-request-card').length === 3);
+  assert.deepEqual(
+    await page.locator('.admin-request-card .admin-request-info h2').allTextContents(),
+    ['Шкаф в прихожую', 'Без изделия', 'Встроенный шкаф в спальню'],
+  );
+  assert.equal(
+    await page.locator('.admin-request-card')
+      .filter({ hasText: 'Встроенный шкаф в спальню' })
+      .locator('.admin-status').textContent(),
+    'Отменена',
+  );
+
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: управление фотографиями — WebP, подписи, порядок, удаление и скрытый товар', { timeout: 180000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, context, requests } = await newPage(t);
+  await context.addInitScript(() => {
+    const store = { created: [], revoked: [] };
+    window.__blobUrls = store;
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (value) => {
+      const url = create(value);
+      store.created.push(url);
+      return url;
+    };
+    URL.revokeObjectURL = (url) => {
+      store.revoked.push(url);
+      return revoke(url);
+    };
+  });
+
+  const uploadPath = '/api/admin/products/product-01/images';
+  const uploadPattern = /\/api\/admin\/products\/product-01\/images$/;
+  const imageSrc = (id) => `${uploadPath}/${id}/content`;
+  const mutations = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname.startsWith('/api/admin/')
+        && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method())) {
+      mutations.push({
+        method: request.method(),
+        path: url.pathname,
+        headers: request.headers(),
+        body: request.postDataBuffer(),
+      });
+    }
+  });
+
+  await page.goto(`${server.baseUrl}/admin/products/product-01`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  const loginResponse = await loginThroughUi(page);
+  assert.equal(loginResponse.status(), 200);
+  const loginBody = await loginResponse.json();
+  await page.waitForURL((url) => url.pathname === '/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item').length === 1);
+  await assertImagesLoaded(page, '.admin-photo-item img');
+
+  let releaseFirstUpload;
+  const firstUploadGate = new Promise((resolve) => { releaseFirstUpload = resolve; });
+  t.after(() => releaseFirstUpload?.());
+  let gated = false;
+  const gateUpload = async (route) => {
+    if (!gated && route.request().method() === 'POST') {
+      gated = true;
+      await firstUploadGate;
+    }
+    await route.continue();
+  };
+  await page.route(uploadPattern, gateUpload);
+
+  const pngFile = await createImageFile(page, {
+    name: 'komod.png', type: 'image/png', width: 2600, height: 1300,
+  });
+  const jpgFile = await createImageFile(page, {
+    name: 'komod.jpg', type: 'image/jpeg', width: 640, height: 480,
+  });
+  const webpFile = await createImageFile(page, {
+    name: 'komod.webp', type: 'image/webp', width: 320, height: 240,
+  });
+  const firstBatchResponses = collectUploadResponses(page, 3, uploadPath);
+  await page.getByLabel('Добавить фотографии').setInputFiles([pngFile, jpgFile, webpFile]);
+
+  const previewImage = page.locator('.admin-photo-uploading img');
+  await previewImage.waitFor();
+  assert.match(await previewImage.getAttribute('src'), /^blob:/);
+  await page.getByText('Загружаем «komod.png»… (1 из 3)').waitFor();
+  releaseFirstUpload();
+
+  const batchResponses = await firstBatchResponses;
+  await page.unroute(uploadPattern, gateUpload);
+  assert.deepEqual(batchResponses.map((response) => response.status()), [201, 201, 201]);
+  const [uploadedPng, uploadedJpg, uploadedWebp] = await Promise.all(
+    batchResponses.map((response) => response.json()),
+  );
+  const storedUploads = await readdir(server.uploadsPath);
+  assert.equal(storedUploads.filter((name) => name.endsWith('.webp')).length, 3);
+  assert.equal(uploadedPng.width, 2000);
+  assert.equal(uploadedPng.height, 1000);
+  assert.equal(uploadedPng.alt, 'Встроенный шкаф в спальню');
+  assert.equal(uploadedJpg.width, 640);
+  assert.equal(uploadedJpg.height, 480);
+  assert.equal(uploadedWebp.width, 320);
+  assert.equal(uploadedWebp.height, 240);
+  for (const image of [uploadedPng, uploadedJpg, uploadedWebp]) {
+    assert.equal(image.src, imageSrc(image.id));
+    assert.equal('fileKey' in image, false);
+    assert.equal('file_key' in image, false);
+  }
+  await page.locator('.admin-photo-uploading').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading)').length === 4);
+  await page.getByText('Загружено фотографий: 3.').waitFor();
+  await assertImagesLoaded(page, '.admin-photo-item img');
+
+  const imageUploads = mutations.filter((item) => item.method === 'POST' && item.path === uploadPath);
+  assert.equal(imageUploads.length, 3);
+  for (const item of imageUploads) {
+    assert.equal(item.headers['content-type'], 'image/webp');
+    assert.equal(item.headers['x-csrf-token'], loginBody.csrfToken);
+    assert.ok(Buffer.isBuffer(item.body));
+    assert.equal(item.body.subarray(0, 4).toString('ascii'), 'RIFF');
+    assert.equal(item.body.subarray(8, 12).toString('ascii'), 'WEBP');
+  }
+  const firstBlobState = await page.evaluate(() => window.__blobUrls);
+  assert.ok(firstBlobState.created.length >= 6, 'Ожидались временные Blob URL для подготовки и предпросмотра');
+  assert.deepEqual(
+    [...new Set(firstBlobState.created)].filter((url) => !firstBlobState.revoked.includes(url)),
+    [],
+    'После загрузки не должно оставаться неосвобождённых Blob URL',
+  );
+
+  const photoItem = (imageId) => page.locator('.admin-photo-item').filter({
+    has: page.locator(`img[src$="/images/${imageId}/content"]`),
+  });
+
+  const pngItem = photoItem(uploadedPng.id);
+  const altInput = pngItem.getByLabel('Описание фотографии');
+  const patchImageRequests = () => mutations.filter((item) =>
+    item.method === 'PATCH' && item.path.startsWith(`${uploadPath}/`));
+  const patchCount = patchImageRequests().length;
+  await altInput.fill('');
+  await pngItem.getByRole('button', { name: 'Сохранить подпись' }).click();
+  await pngItem.getByText('Введите описание фотографии.').waitFor();
+  assert.equal(await altInput.getAttribute('aria-invalid'), 'true');
+  assert.equal(patchImageRequests().length, patchCount);
+
+  await altInput.fill('Комод с деревянными фасадами');
+  const altResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH'
+      && url.pathname === `${uploadPath}/${uploadedPng.id}`;
+  });
+  await pngItem.getByRole('button', { name: 'Сохранить подпись' }).click();
+  const altResponse = await altResponsePromise;
+  assert.equal(altResponse.status(), 200);
+  assert.equal(altResponse.request().postDataJSON().alt, 'Комод с деревянными фасадами');
+  assert.equal((await altResponse.json()).alt, 'Комод с деревянными фасадами');
+  await page.getByText('Описание фотографии сохранено.').waitFor();
+
+  const firstReorderResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PUT' && url.pathname === `${uploadPath}/order`;
+  });
+  await photoItem(uploadedPng.id).getByRole('button', { name: 'Раньше' }).click();
+  const firstReorder = await firstReorderResponse;
+  assert.equal(firstReorder.status(), 200);
+  assert.deepEqual(firstReorder.request().postDataJSON(), {
+    ids: [uploadedPng.id, 'image-01', uploadedJpg.id, uploadedWebp.id],
+  });
+  await page.getByText('Порядок фотографий сохранён.').waitFor();
+  assert.deepEqual(
+    await adminPhotoSources(page),
+    [uploadedPng.id, 'image-01', uploadedJpg.id, uploadedWebp.id].map(imageSrc),
+  );
+
+  const coverResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PUT' && url.pathname === `${uploadPath}/order`;
+  });
+  await photoItem(uploadedJpg.id).getByRole('button', { name: 'Сделать обложкой' }).click();
+  const coverResult = await coverResponse;
+  assert.equal(coverResult.status(), 200);
+  assert.deepEqual(coverResult.request().postDataJSON(), {
+    ids: [uploadedJpg.id, uploadedPng.id, 'image-01', uploadedWebp.id],
+  });
+  await page.getByText('Фотография выбрана обложкой.').waitFor();
+  assert.equal(await page.locator('.admin-photo-item img').first().getAttribute('src'), imageSrc(uploadedJpg.id));
+  assert.ok(normalize(await page.locator('.admin-photo-item').first().innerText()).includes('Обложка'));
+
+  const moveResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PUT' && url.pathname === `${uploadPath}/order`;
+  });
+  await photoItem(uploadedPng.id).getByRole('button', { name: 'Позже' }).focus();
+  await page.keyboard.press('Enter');
+  const moveResponse = await moveResponsePromise;
+  assert.equal(moveResponse.status(), 200);
+  assert.deepEqual(moveResponse.request().postDataJSON(), {
+    ids: [uploadedJpg.id, 'image-01', uploadedPng.id, uploadedWebp.id],
+  });
+  await page.waitForFunction((expected) => {
+    const sources = [...document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading) img')]
+      .map((image) => image.getAttribute('src'));
+    return JSON.stringify(sources) === JSON.stringify(expected);
+  }, [uploadedJpg.id, 'image-01', uploadedPng.id, uploadedWebp.id].map(imageSrc));
+
+  const uploadsBefore = mutations.filter((item) => item.method === 'POST' && item.path === uploadPath).length;
+  const hugeFile = {
+    name: 'huge.jpg', mimeType: 'image/jpeg', buffer: Buffer.alloc(20 * 1024 * 1024 + 1, 1),
+  };
+  await page.getByLabel('Добавить фотографии').setInputFiles([hugeFile]);
+  await page.getByRole('alert').getByText(/Исходный файл больше 20 МБ/).waitFor();
+  assert.equal(
+    mutations.filter((item) => item.method === 'POST' && item.path === uploadPath).length,
+    uploadsBefore,
+  );
+
+  const goodA = await createImageFile(page, { name: 'good-a.png', type: 'image/png', width: 40, height: 30 });
+  const goodB = await createImageFile(page, { name: 'good-b.jpg', type: 'image/jpeg', width: 48, height: 36 });
+  const badFile = { name: 'bad.txt', mimeType: 'text/plain', buffer: Buffer.from('не изображение') };
+  const brokenFile = {
+    name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('не PNG, а повреждённые данные'),
+  };
+  const mixedResponses = collectUploadResponses(page, 2, uploadPath);
+  await page.getByLabel('Добавить фотографии').setInputFiles([goodA, badFile, brokenFile, goodB]);
+  const mixed = await mixedResponses;
+  assert.deepEqual(mixed.map((response) => response.status()), [201, 201]);
+  const [goodAImage] = await Promise.all(mixed.map((response) => response.json()));
+  await page.locator('.admin-photo-uploading').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading)').length === 6);
+  await page.getByText('Загружено 2 из 4 фотографий.').waitFor();
+  const mixedAlert = page.getByRole('alert');
+  await mixedAlert.getByText(/bad\.txt/).waitFor();
+  await mixedAlert.getByText(/broken\.png/).waitFor();
+  const mixedAlertText = normalize(await mixedAlert.innerText());
+  assert.ok(mixedAlertText.includes('JPEG, PNG и WebP'));
+  assert.ok(mixedAlertText.includes('Не удалось открыть изображение'));
+
+  const failA = await createImageFile(page, { name: 'fail-a.png', type: 'image/png', width: 30, height: 20 });
+  const failB = await createImageFile(page, { name: 'fail-b.png', type: 'image/png', width: 30, height: 20 });
+  let failAttempt = 0;
+  const failUploadRoute = async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    failAttempt += 1;
+    if (failAttempt === 2) {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: { code: 'internal_error', message: 'Не удалось сохранить фотографию. Повторите попытку.' },
+        }),
+      });
+      return;
+    }
+    return route.continue();
+  };
+  await page.route(uploadPattern, failUploadRoute);
+  const partialResponses = collectUploadResponses(page, 2, uploadPath);
+  await page.getByLabel('Добавить фотографии').setInputFiles([failA, failB]);
+  const partial = await partialResponses;
+  await page.unroute(uploadPattern, failUploadRoute);
+  assert.deepEqual(partial.map((response) => response.status()), [201, 500]);
+  await partial[0].json();
+  await page.locator('.admin-photo-uploading').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading)').length === 7);
+  await page.getByText('Загружено 1 из 2 фотографий.').waitFor();
+  await page.getByRole('alert').getByText(/fail-b\.png/).waitFor();
+  assert.ok(normalize(await page.getByRole('alert').innerText())
+    .includes('Не удалось сохранить фотографию. Повторите попытку.'));
+
+  const uploadsBeforeLimit = mutations.filter((item) => item.method === 'POST' && item.path === uploadPath).length;
+  const tooMany = Array.from({ length: 6 }, (_, index) => ({
+    name: `extra-${index + 1}.png`, mimeType: 'image/png', buffer: goodA.buffer,
+  }));
+  await page.getByLabel('Добавить фотографии').setInputFiles(tooMany);
+  await page.getByRole('alert').getByText(/Сейчас можно добавить ещё 5/).waitFor();
+  assert.equal(
+    mutations.filter((item) => item.method === 'POST' && item.path === uploadPath).length,
+    uploadsBeforeLimit,
+  );
+  assert.equal(await page.locator('.admin-photo-item:not(.admin-photo-uploading)').count(), 7);
+
+  const limitFiles = Array.from({ length: 5 }, (_, index) => ({
+    name: `limit-${index + 1}.png`, mimeType: 'image/png', buffer: goodA.buffer,
+  }));
+  const limitResponses = collectUploadResponses(page, 5, uploadPath);
+  await page.getByLabel('Добавить фотографии').setInputFiles(limitFiles);
+  const limitResults = await limitResponses;
+  assert.ok(limitResults.every((response) => response.status() === 201));
+  const limitImages = await Promise.all(limitResults.map((response) => response.json()));
+  await page.locator('.admin-photo-uploading').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading)').length === 12);
+  await page.getByText('Загружено фотографий: 5.').waitFor();
+  assert.equal(await page.getByLabel('Добавить фотографии').isDisabled(), true);
+  await page.getByText(/Достигнут лимит: 12 фотографий/).waitFor();
+
+  const blobState = await page.evaluate(() => window.__blobUrls);
+  assert.ok(blobState.created.length >= 10);
+  assert.deepEqual(
+    [...new Set(blobState.created)].filter((url) => !blobState.revoked.includes(url)),
+    [],
+    'После серии загрузок все временные Blob URL должны быть освобождены',
+  );
+
+  const deletePath = (id) => `${uploadPath}/${id}`;
+  const deleteImageRequests = () => mutations.filter((item) =>
+    item.method === 'DELETE' && item.path.startsWith(`${uploadPath}/`));
+  let dismissDialog = '';
+  page.once('dialog', async (dialog) => {
+    dismissDialog = dialog.message();
+    await dialog.dismiss();
+  });
+  const deleteCountBeforeCancel = deleteImageRequests().length;
+  await photoItem(limitImages[4].id).getByRole('button', { name: 'Удалить' }).click();
+  assert.ok(dismissDialog.length > 0);
+  assert.equal(deleteImageRequests().length, deleteCountBeforeCancel);
+  assert.equal(await page.locator('.admin-photo-item').count(), 12);
+
+  let acceptedDialog = '';
+  page.once('dialog', async (dialog) => {
+    acceptedDialog = dialog.message();
+    await dialog.accept();
+  });
+  const deletePngResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'DELETE' && url.pathname === deletePath(uploadedPng.id);
+  });
+  await photoItem(uploadedPng.id).getByRole('button', { name: 'Удалить' }).click();
+  assert.equal((await deletePngResponse).status(), 204);
+  assert.ok(acceptedDialog.includes('Комод с деревянными фасадами'));
+  await page.getByText('Фотография удалена.').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading)').length === 11);
+  assert.equal(await page.getByLabel('Добавить фотографии').isDisabled(), false);
+
+  page.once('dialog', async (dialog) => { await dialog.accept(); });
+  const deleteCoverResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'DELETE' && url.pathname === deletePath(uploadedJpg.id);
+  });
+  await photoItem(uploadedJpg.id).getByRole('button', { name: 'Удалить' }).click();
+  assert.equal((await deleteCoverResponse).status(), 204);
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading)').length === 10);
+  await page.waitForFunction((src) => (
+    document.querySelector('.admin-photo-item img')?.getAttribute('src') === src
+  ), imageSrc('image-01'));
+  assert.ok(normalize(await page.locator('.admin-photo-item').first().innerText()).includes('Обложка'));
+  assert.equal(await page.locator('.admin-cover-badge').count(), 1);
+
+  const visibility = page.getByLabel('Показывать товар на сайте');
+  assert.equal(await visibility.isChecked(), true);
+  await visibility.uncheck();
+  const saveProductResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH' && url.pathname === '/api/admin/products/product-01';
+  });
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  assert.equal((await saveProductResponse).status(), 200);
+  await page.getByText('Изменения сохранены.').waitFor();
+
+  await page.reload();
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item').length === 10);
+  await assertImagesLoaded(page, '.admin-photo-item img');
+  assert.equal(
+    await page.locator('.admin-photo-item img').first().getAttribute('src'),
+    '/api/admin/products/product-01/images/image-01/content',
+  );
+  const protectedStatus = await page.evaluate(async () => {
+    const response = await fetch('/api/admin/products/product-01/images/image-01/content');
+    return response.status;
+  });
+  assert.equal(protectedStatus, 200);
+  assert.equal((await fetch(`${server.baseUrl}/api/products/vstroennyy-shkaf-v-spalnyu`)).status, 404);
+  assert.equal((await fetch(`${server.baseUrl}/catalog-images/project-1.webp`)).status, 404);
+  assert.equal(
+    (await fetch(`${server.baseUrl}/api/admin/products/product-01/images/image-01/content`)).status,
+    401,
+  );
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('heading', { name: 'Фотографии' }).scrollIntoViewIfNeeded();
+  assert.equal(await page.getByLabel('Добавить фотографии').isVisible(), true);
+  await assertNoHorizontalOverflow(page, 'мобильная карточка товара с фотографиями');
+
+  const csrfMutations = mutations.filter((item) => item.path !== '/api/admin/auth/login');
+  assert.ok(csrfMutations.length > 10, 'Ожидаются изменяющие запросы администратора');
+  for (const item of csrfMutations) {
+    assert.equal(item.headers['x-csrf-token'], loginBody.csrfToken, `${item.method} ${item.path}`);
+  }
+  const storageDump = await page.evaluate(() => JSON.stringify({
+    local: { ...localStorage },
+    session: { ...sessionStorage },
+  }));
+  assert.equal(storageDump.includes(loginBody.csrfToken), false);
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: 401 административного API возвращает на вход с уведомлением и next', { timeout: 90000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+  await page.goto(`${server.baseUrl}/admin/login`);
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin');
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await nav.getByRole('link', { name: 'Товары', exact: true }).click();
+  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+
+  await databaseRows(server, (db) => {
+    db.prepare('UPDATE admin_sessions SET created_at = ?, expires_at = ?')
+      .run('1999-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z');
+  });
+  const expiredResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET' && url.pathname === '/api/admin/categories';
+  });
+  await nav.getByRole('link', { name: 'Категории', exact: true }).click();
+  assert.equal((await expiredResponse).status(), 401);
+  await page.waitForURL((url) => url.pathname === '/admin/login' &&
+    url.searchParams.get('next') === '/admin/categories');
+  await page.getByText('Сессия истекла. Войдите снова.').waitFor();
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+
+  const relogin = await loginThroughUi(page);
+  assert.equal(relogin.status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin/categories');
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: черновики предупреждают об уходе и восстанавливаются после 401', { timeout: 180000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+
+  await page.goto(`${server.baseUrl}/admin/products/product-01`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await nav.getByRole('link', { name: 'Товары', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/products');
+  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  await page.locator('.admin-product-card').filter({ hasText: 'Встроенный шкаф в спальню' })
+    .getByRole('link', { name: 'Встроенный шкаф в спальню' }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+
+  const nameInput = page.getByLabel('Название товара');
+  const originalName = await nameInput.inputValue();
+  await nameInput.fill('Черновик товара');
+
+  const beforeUnloadPrevented = await page.evaluate(() => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  });
+  assert.equal(beforeUnloadPrevented, true);
+
+  const backDialogPromise = page.waitForEvent('dialog');
+  const backNavigation = page.goBack();
+  const backDialog = await backDialogPromise;
+  const backMessage = backDialog.message();
+  await backDialog.dismiss();
+  await backNavigation;
+  assert.match(backMessage, /несохранённые/);
+  await page.waitForFunction(() => window.location.pathname === '/admin/products/product-01');
+  await page.waitForFunction(
+    (expected) => document.querySelector('input[name="product-name"]')?.value === expected,
+    'Черновик товара',
+  );
+  assert.equal(await nameInput.inputValue(), 'Черновик товара');
+
+  const discardBackDialogPromise = page.waitForEvent('dialog');
+  const discardBackNavigation = page.goBack();
+  const discardBackDialog = await discardBackDialogPromise;
+  assert.match(discardBackDialog.message(), /несохранённые/);
+  await discardBackDialog.accept();
+  await discardBackNavigation;
+  await page.waitForURL((url) => url.pathname === '/admin/products');
+  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  assert.deepEqual(
+    await page.evaluate(() => Object.keys(sessionStorage)
+      .filter((key) => key.includes('product:product-01'))),
+    [],
+  );
+  await page.locator('.admin-product-card').filter({ hasText: 'Встроенный шкаф в спальню' })
+    .getByRole('link', { name: 'Встроенный шкаф в спальню' }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  assert.equal(await nameInput.inputValue(), originalName);
+  await nameInput.fill('Черновик товара');
+
+  let dismissedMessage = '';
+  page.once('dialog', async (dialog) => {
+    dismissedMessage = dialog.message();
+    await dialog.dismiss();
+  });
+  await nav.getByRole('link', { name: 'Категории', exact: true }).click();
+  assert.match(dismissedMessage, /несохранённые изменения/);
+  assert.equal(new URL(page.url()).pathname, '/admin/products/product-01');
+  assert.equal(await nameInput.inputValue(), 'Черновик товара');
+
+  let acceptedMessage = '';
+  page.once('dialog', async (dialog) => {
+    acceptedMessage = dialog.message();
+    await dialog.accept();
+  });
+  await nav.getByRole('link', { name: 'Категории', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/categories');
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  assert.match(acceptedMessage, /несохранённые изменения/);
+  assert.deepEqual(
+    await page.evaluate(() => Object.keys(sessionStorage)
+      .filter((key) => key.includes('product:product-01'))),
+    [],
+  );
+
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
+  const categoryRows = page.locator('.admin-category-item');
+  await categoryRows.nth(0).getByRole('button', { name: 'Переименовать' }).click();
+  const editNameInput = page.locator('.admin-category-edit input').first();
+  await editNameInput.fill('Черновик категории');
+  let switchMessage = '';
+  page.once('dialog', async (dialog) => {
+    switchMessage = dialog.message();
+    await dialog.dismiss();
+  });
+  await categoryRows.nth(1).getByRole('button', { name: 'Переименовать' }).click();
+  assert.match(switchMessage, /несохранённые изменения/);
+  assert.equal(await editNameInput.inputValue(), 'Черновик категории');
+  let cancelMessage = '';
+  page.once('dialog', async (dialog) => {
+    cancelMessage = dialog.message();
+    await dialog.accept();
+  });
+  await page.locator('.admin-category-edit').getByRole('button', { name: 'Отмена' }).click();
+  assert.match(cancelMessage, /Отменить изменения/);
+  await page.locator('.admin-category-edit').waitFor({ state: 'detached' });
+
+  await page.goto(`${server.baseUrl}/admin/products/product-01`);
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await page.locator('.admin-photo-item img').first().waitFor();
+  const altInput = page.getByLabel('Описание фотографии').first();
+  await page.getByLabel('Название товара').fill('Черновик после 401');
+  await altInput.fill('Подпись после 401');
+
+  await databaseRows(server, (db) => {
+    db.prepare('UPDATE admin_sessions SET created_at = ?, expires_at = ?')
+      .run('1999-01-01T00:00:00.000Z', '2000-01-01T00:00:00.000Z');
+  });
+  const altResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'PATCH'
+      && url.pathname.startsWith('/api/admin/products/product-01/images/');
+  });
+  await page.locator('.admin-photo-item').first()
+    .getByRole('button', { name: 'Сохранить подпись' }).click();
+  assert.equal((await altResponsePromise).status(), 401);
+  await page.waitForURL((url) => url.pathname === '/admin/login'
+    && url.searchParams.get('next') === '/admin/products/product-01');
+  const draftKeysAfter401 = await page.evaluate(() => Object.keys(sessionStorage));
+  assert.ok(draftKeysAfter401.includes('karkas:admin-draft:product:product-01'));
+  assert.ok(draftKeysAfter401.includes('karkas:admin-draft:product-images:product-01'));
+
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await page.waitForFunction(
+    (expected) => document.querySelector('input[name="product-name"]')?.value === expected,
+    'Черновик после 401',
+  );
+  await page.locator('.admin-photo-item img').first().waitFor();
+  assert.equal(await page.getByLabel('Название товара').inputValue(), 'Черновик после 401');
+  assert.equal(await page.getByLabel('Описание фотографии').first().inputValue(), 'Подпись после 401');
+
+  let logoutDismissed = '';
+  page.once('dialog', async (dialog) => {
+    logoutDismissed = dialog.message();
+    await dialog.dismiss();
+  });
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  assert.match(logoutDismissed, /несохранённые/);
+  assert.equal(new URL(page.url()).pathname, '/admin/products/product-01');
+  let logoutAccepted = '';
+  page.once('dialog', async (dialog) => {
+    logoutAccepted = dialog.message();
+    await dialog.accept();
+  });
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  assert.match(logoutAccepted, /несохранённые/);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  assert.deepEqual(
+    await page.evaluate(() => Object.keys(sessionStorage)
+      .filter((key) => key.startsWith('karkas:admin-draft:'))),
+    [],
+  );
+  await databaseRows(server, (db) => {
+    assert.equal(db.prepare('SELECT name FROM products WHERE id = ?').get('product-01').name, originalName);
+  });
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: поздний ответ создания товара сохраняет черновик новой формы', { timeout: 90000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+  await page.addInitScript(() => {
+    const readJson = Response.prototype.json;
+    Response.prototype.json = function (...args) {
+      const body = readJson.apply(this, args);
+      if (this.status === 201 && new URL(this.url).pathname === '/api/admin/products') {
+        // Check the page after the promise reactions for the creation response have run.
+        body.then(() => setTimeout(() => { window.creationResponseRead = true; }, 0));
+      }
+      return body;
+    };
+  });
+  await page.goto(`${server.baseUrl}/admin/products/new`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  const heading = page.getByRole('heading', { name: 'Новый товар', exact: true });
+  const nameInput = page.getByLabel('Название товара');
+  await heading.waitFor();
+  await nameInput.fill('Первый тестовый товар');
+  await page.locator('select[name=product-category]').selectOption('category-built');
+  await page.getByLabel('Описание').fill('Описание первого товара.');
+  await page.getByLabel('Цена от, ₽').fill('99000');
+  await page.getByLabel('Ширина, мм').fill('1800');
+  await page.getByLabel('Высота, мм').fill('900');
+  await page.getByLabel('Глубина, мм').fill('500');
+  await page.getByLabel('ЛДСП', { exact: true }).check();
+
+  const created = Promise.withResolvers();
+  const deliverResponse = Promise.withResolvers();
+  t.after(() => deliverResponse.resolve());
+  await page.route(/\/api\/admin\/products$/, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    const response = await route.fetch();
+    created.resolve(response.status());
+    await deliverResponse.promise;
+    await route.fulfill({ response });
+  });
+
+  await page.getByRole('button', { name: 'Создать товар' }).click();
+  assert.equal(await created.promise, 201);
+  const navigation = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  const dialogPromise = page.waitForEvent('dialog');
+  const leaveForm = navigation.getByRole('link', { name: 'Категории', exact: true }).click();
+  const dialog = await dialogPromise;
+  assert.match(dialog.message(), /несохранённые изменения/);
+  await dialog.accept();
+  await leaveForm;
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  await navigation.getByRole('link', { name: 'Товары', exact: true }).click();
+  await page.getByRole('link', { name: /Добавить товар/ }).first().click();
+  await heading.waitFor();
+  assert.equal(await nameInput.inputValue(), '');
+
+  const draftKey = 'karkas:admin-draft:product:new';
+  const draftName = 'Второй несохранённый черновик';
+  await nameInput.fill(draftName);
+  await page.waitForFunction(({ key, name }) => JSON.parse(sessionStorage.getItem(key))?.name === name,
+    { key: draftKey, name: draftName });
+
+  deliverResponse.resolve();
+  await page.waitForFunction(() => window.creationResponseRead === true);
+  assert.equal(new URL(page.url()).pathname, '/admin/products/new');
+  assert.equal(await nameInput.inputValue(), draftName);
+  assert.equal(await page.evaluate((key) => JSON.parse(sessionStorage.getItem(key))?.name, draftKey), draftName);
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: параллельные команды категорий и фото не рассинхронизируют экран', { timeout: 180000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+
+  let releaseInitial;
+  const initialGate = new Promise((resolve) => { releaseInitial = resolve; });
+  let markInitialStarted;
+  const initialStarted = new Promise((resolve) => { markInitialStarted = resolve; });
+  let initialGated = false;
+  const categoriesPattern = /\/api\/admin\/categories$/;
+  const handleInitialList = async (route) => {
+    if (!initialGated && route.request().method() === 'GET') {
+      initialGated = true;
+      markInitialStarted();
+      await initialGate;
+    }
+    await route.continue();
+  };
+  await page.route(categoriesPattern, handleInitialList);
+  t.after(() => releaseInitial());
+
+  await page.goto(`${server.baseUrl}/admin/categories`);
+  await page.waitForURL((url) => url.pathname === '/admin/login');
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin/categories');
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  await initialStarted;
+  assert.equal(await page.locator('input[name=category-name]').isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Добавить категорию' }).isDisabled(), true);
+  releaseInitial();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
+  await page.unroute(categoriesPattern, handleInitialList);
+
+  let releaseCreate;
+  const createGate = new Promise((resolve) => { releaseCreate = resolve; });
+  let markCreateStarted;
+  const createStarted = new Promise((resolve) => { markCreateStarted = resolve; });
+  let createGated = false;
+  const handleCreate = async (route) => {
+    if (!createGated && route.request().method() === 'POST') {
+      createGated = true;
+      markCreateStarted();
+      await createGate;
+    }
+    await route.continue();
+  };
+  await page.route(categoriesPattern, handleCreate);
+  t.after(() => releaseCreate());
+
+  const createDetails = page.locator('.admin-create-panel details.admin-advanced');
+  if (!(await createDetails.evaluate((element) => element.open))) {
+    await createDetails.locator('summary').click();
+  }
+  await page.locator('input[name=category-name]').fill('Параллельные столы');
+  await page.locator('input[name=category-slug]').fill('stoly-test');
+  const createResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/categories';
+  });
+  await page.getByRole('button', { name: 'Добавить категорию' }).click();
+  await createStarted;
+  const rowButtons = page.locator('.admin-category-item button');
+  const rowButtonCount = await rowButtons.count();
+  assert.ok(rowButtonCount > 0);
+  for (let index = 0; index < rowButtonCount; index += 1) {
+    assert.equal(await rowButtons.nth(index).isDisabled(), true, `Кнопка ${index} должна быть заблокирована`);
+  }
+  assert.equal(await page.locator('input[name=category-name]').isDisabled(), true);
+  releaseCreate();
+  assert.equal((await createResponsePromise).status(), 201);
+  await page.getByText('Категория добавлена.').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 4);
+  await page.unroute(categoriesPattern, handleCreate);
+
+  if (!(await createDetails.evaluate((element) => element.open))) {
+    await createDetails.locator('summary').click();
+  }
+  await page.locator('input[name=category-name]').fill('Дубль');
+  await page.locator('input[name=category-slug]').fill('stoly-test');
+  const duplicateResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/categories';
+  });
+  const rereadPromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'GET' && url.pathname === '/api/admin/categories';
+  });
+  await page.getByRole('button', { name: 'Добавить категорию' }).click();
+  assert.equal((await duplicateResponsePromise).status(), 409);
+  assert.equal((await rereadPromise).status(), 200);
+  const slugMessage = 'Такой адрес страницы уже занят. Укажите другой.';
+  await page.locator('#category-slug-error').waitFor();
+  assert.equal(await page.locator('#category-slug-error').textContent(), slugMessage);
+  assert.equal(await createDetails.evaluate((element) => element.open), true);
+  assert.equal(await page.locator('input[name=category-slug]').getAttribute('aria-invalid'), 'true');
+  assert.equal(await page.locator('input[name=category-slug]').getAttribute('aria-describedby'), 'category-slug-error');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'category-slug');
+  await page.locator('input[name=category-name]').fill('');
+  await page.locator('input[name=category-slug]').fill('');
+
+  await page.goto(`${server.baseUrl}/admin/products/product-01`);
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await page.locator('.admin-photo-item img').first().waitFor();
+
+  let releasePatch;
+  const patchGate = new Promise((resolve) => { releasePatch = resolve; });
+  let markSnapshotReady;
+  const snapshotReady = new Promise((resolve) => { markSnapshotReady = resolve; });
+  const productPatchPattern = /\/api\/admin\/products\/product-01$/;
+  const handleProductPatch = async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const response = await route.fetch();
+    markSnapshotReady();
+    await patchGate;
+    await route.fulfill({ response });
+  };
+  await page.route(productPatchPattern, handleProductPatch);
+  t.after(() => releasePatch());
+
+  await page.getByLabel('Название товара').fill('Товар во время фото');
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await snapshotReady;
+
+  const uploadResponsePromise = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST'
+      && url.pathname === '/api/admin/products/product-01/images';
+  });
+  const file = await createImageFile(page, { name: 'parallel.png', type: 'image/png', width: 40, height: 30 });
+  await page.getByLabel('Добавить фотографии').setInputFiles([file]);
+  const uploadResponse = await uploadResponsePromise;
+  assert.equal(uploadResponse.status(), 201);
+  const uploaded = await uploadResponse.json();
+  await page.locator('.admin-photo-uploading').waitFor({ state: 'detached' });
+  await page.waitForFunction(() => document.querySelectorAll('.admin-photo-item:not(.admin-photo-uploading)').length === 2);
+
+  releasePatch();
+  await page.getByText('Изменения сохранены.').waitFor();
+  await page.locator(`.admin-photo-item img[src$="/images/${uploaded.id}/content"]`).waitFor();
+  assert.equal(await page.locator('.admin-photo-item:not(.admin-photo-uploading)').count(), 2);
+  assert.equal(await page.getByLabel('Название товара').inputValue(), 'Товар во время фото');
+  await page.unroute(productPatchPattern, handleProductPatch);
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: фокус заголовков, ошибки полей и клавиатурная навигация админки', { timeout: 150000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+
+  await page.goto(`${server.baseUrl}/admin/login`);
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin');
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.tagName === 'H1'
+    && document.activeElement.textContent.includes('Панель управления'));
+
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await nav.getByRole('link', { name: 'Категории', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/categories');
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.tagName === 'H1'
+    && document.activeElement.textContent.includes('Категории'));
+
+  await nav.getByRole('link', { name: 'Товары', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/products');
+  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  await page.locator('.admin-product-card').filter({ hasText: 'Встроенный шкаф в спальню' })
+    .getByRole('link', { name: 'Встроенный шкаф в спальню' }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.tagName === 'H1'
+    && document.activeElement.textContent.includes('Редактирование товара'));
+  await page.locator('.admin-photo-item img').first().waitFor();
+  const nameInput = page.getByLabel('Название товара');
+  await nameInput.fill('');
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await page.locator('#product-name-error').waitFor();
+  assert.equal(await page.locator('#product-name-error').textContent(), 'Введите название товара.');
+  assert.equal(await nameInput.getAttribute('aria-invalid'), 'true');
+  assert.equal(await nameInput.getAttribute('aria-describedby'), 'product-name-error');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'product-name');
+
+  await nameInput.fill('Встроенный шкаф в спальню');
+  const details = page.locator('.admin-product-form details.admin-advanced');
+  const summary = details.locator('summary');
+  await summary.click();
+  const slugInput = page.locator('input[name=product-slug]');
+  await slugInput.fill('Bad Slug');
+  await summary.click();
+  assert.equal(await details.evaluate((element) => element.open), false);
+  await page.getByRole('button', { name: 'Сохранить товар' }).click();
+  await page.locator('#product-slug-error').waitFor();
+  const slugError = 'Адрес страницы: строчные латинские буквы, цифры и дефис, до 120 символов.';
+  assert.equal(await page.locator('#product-slug-error').textContent(), slugError);
+  assert.equal(await details.evaluate((element) => element.open), true);
+  assert.equal(await slugInput.getAttribute('aria-invalid'), 'true');
+  assert.equal(await slugInput.getAttribute('aria-describedby'), 'product-slug-error');
+  await page.waitForFunction(() => document.activeElement?.getAttribute('name') === 'product-slug');
+
+  await page.setViewportSize({ width: 320, height: 720 });
+  await page.goto(`${server.baseUrl}/admin`);
+  await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-nav-link').length === 4);
+  await assertNoHorizontalOverflow(page, 'админка 320 px');
+  const navLinks = page.getByRole('navigation', { name: 'Разделы администрирования' }).getByRole('link');
+  await navLinks.nth(0).focus();
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  const activeLink = await page.evaluate(() => ({
+    text: document.activeElement?.textContent?.trim(),
+    href: document.activeElement?.getAttribute('href'),
+  }));
+  assert.equal(activeLink.text, 'Заявки');
+  assert.match(activeLink.href, /\/admin\/requests$/);
+  const lastLinkBox = await navLinks.nth(3).boundingBox();
+  assert.ok(lastLinkBox && lastLinkBox.x < 320 && lastLinkBox.x + lastLinkBox.width > 0,
+    `Последняя ссылка меню должна пересекать видимую область: ${JSON.stringify(lastLinkBox)}`);
+  const navMetrics = await page.locator('.admin-nav').evaluate((element) => ({
+    clientWidth: element.clientWidth,
+    scrollWidth: element.scrollWidth,
+  }));
+  assert.ok(navMetrics.scrollWidth > navMetrics.clientWidth,
+    `Меню должно прокручиваться внутри панели: ${JSON.stringify(navMetrics)}`);
+  await assertNoHorizontalOverflow(page, 'админка 320 px после клавиатуры');
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
+test('сервер: поздние ответы не сбрасывают новую сессию и чужую заявку', { timeout: 180000 }, async (t) => {
+  const server = await startServer(t);
+  await createBrowserAdmin(server);
+  const { page, requests } = await newPage(t);
+
+  let releaseStale;
+  const staleGate = new Promise((resolve) => { releaseStale = resolve; });
+  let markStaleStarted;
+  const staleStarted = new Promise((resolve) => { markStaleStarted = resolve; });
+  let markStaleFulfilled;
+  const staleFulfilled = new Promise((resolve) => { markStaleFulfilled = resolve; });
+  let staleRequestCount = 0;
+  const categoriesPattern = /\/api\/admin\/categories$/;
+  const handleCategories = async (route) => {
+    if (route.request().method() === 'GET' && staleRequestCount === 0) {
+      staleRequestCount += 1;
+      markStaleStarted();
+      await staleGate;
+      await route.fulfill({
+        status: 401,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          error: { code: 'unauthenticated', message: 'Требуется вход администратора.' },
+        }),
+      });
+      markStaleFulfilled();
+      return;
+    }
+    await route.continue();
+  };
+  await page.route(categoriesPattern, handleCategories);
+  t.after(() => releaseStale());
+
+  await page.goto(`${server.baseUrl}/admin/login`);
+  await page.getByRole('heading', { name: 'Вход в панель управления' }).waitFor();
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin');
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await nav.getByRole('link', { name: 'Категории', exact: true }).click();
+  await page.waitForURL((url) => url.pathname === '/admin/categories');
+  await staleStarted;
+
+  const logoutResponse = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST' && url.pathname === '/api/admin/auth/logout';
+  });
+  await page.getByRole('button', { name: 'Выйти' }).click();
+  assert.equal((await logoutResponse).status(), 204);
+  await page.waitForURL((url) => url.pathname === '/admin/login'
+    && url.searchParams.get('next') === '/admin/categories');
+  assert.equal((await loginThroughUi(page)).status(), 200);
+  await page.waitForURL((url) => url.pathname === '/admin/categories');
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
+
+  releaseStale();
+  await staleFulfilled;
+  await page.waitForTimeout(150);
+  assert.equal(new URL(page.url()).pathname, '/admin/categories');
+  assert.equal(await page.getByRole('heading', { name: 'Вход в панель управления' }).count(), 0);
+  assert.equal(await page.locator('.admin-account').isVisible(), true);
+  assert.equal(await page.getByText('Сессия истекла. Войдите снова.').count(), 0);
+  await page.unroute(categoriesPattern, handleCategories);
+
+  const createRequest = async (body) => {
+    const response = await fetch(`${server.baseUrl}/api/requests`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 201);
+    return response.json();
+  };
+  const requestA = await createRequest({
+    version: 1,
+    topic: 'project',
+    contact: testContact,
+    context: {},
+  });
+  const requestB = await createRequest({
+    version: 1,
+    topic: 'measurement',
+    contact: testContact,
+    context: { product: { id: 'product-01', slug: 'vstroennyy-shkaf-v-spalnyu' } },
+  });
+
+  let releaseStatus;
+  const statusGate = new Promise((resolve) => { releaseStatus = resolve; });
+  let markStatusSnapshot;
+  const statusSnapshot = new Promise((resolve) => { markStatusSnapshot = resolve; });
+  let markStatusFulfilled;
+  const statusFulfilled = new Promise((resolve) => { markStatusFulfilled = resolve; });
+  const statusPattern = new RegExp(`/api/admin/requests/${requestA.id}$`);
+  const handleStatus = async (route) => {
+    if (route.request().method() !== 'PATCH') return route.continue();
+    const response = await route.fetch();
+    markStatusSnapshot();
+    await statusGate;
+    await route.fulfill({ response });
+    markStatusFulfilled();
+  };
+  await page.route(statusPattern, handleStatus);
+  t.after(() => releaseStatus());
+
+  await page.goto(`${server.baseUrl}/admin/requests/${requestA.id}`);
+  await page.getByRole('heading', { name: 'Заявка', exact: true }).waitFor();
+  await page.getByText('В заявке не выбрано изделие — без изделия.').waitFor();
+  await page.locator('select[name=request-status]').selectOption('in_progress');
+  await page.getByRole('button', { name: 'Сохранить статус' }).click();
+  await statusSnapshot;
+
+  await page.evaluate((id) => {
+    window.history.pushState({}, '', `/admin/requests/${id}`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, requestB.id);
+  await page.waitForURL((url) => url.pathname === `/admin/requests/${requestB.id}`);
+  await page.getByRole('heading', { name: 'Встроенный шкаф в спальню', exact: true }).waitFor();
+  assert.equal(await page.locator('select[name=request-status]').inputValue(), 'new');
+
+  releaseStatus();
+  await statusFulfilled;
+  await page.waitForTimeout(150);
+  assert.equal(new URL(page.url()).pathname, `/admin/requests/${requestB.id}`);
+  assert.equal(await page.locator('select[name=request-status]').inputValue(), 'new');
+  assert.equal(await page.locator('.admin-status').first().textContent(), 'Новая');
+  assert.equal(await page.getByText('В заявке не выбрано изделие — без изделия.').count(), 0);
+  assert.equal(await page.getByText('Статус заявки сохранён.').count(), 0);
+  assert.equal(await page.getByRole('heading', { name: 'Встроенный шкаф в спальню', exact: true }).count(), 1);
+  await page.unroute(statusPattern, handleStatus);
+  assertNoExternalRequests(requests, server.baseUrl);
+});
+
 // ---------------------------------------------------------------------------
 // Статический режим
 // ---------------------------------------------------------------------------
@@ -1511,6 +3064,14 @@ test('статика: открытая демо-админка работает 
   await page.waitForURL((url) => url.hash === '#/admin');
   await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
   assert.equal(await page.locator('input[type=password]').count(), 0);
+  const demoNav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await demoNav.getByRole('link', { name: 'Заявки', exact: true }).click();
+  await page.waitForURL((url) => url.hash === '#/admin/requests');
+  await page.getByRole('heading', { name: 'Заявки', exact: true }).waitFor();
+  await page.getByText(/Демо-режим: заявки доступны только для просмотра/).waitFor();
+  await page.getByText('В демо-режиме заявок нет.').waitFor();
+  assert.equal(await page.locator('select[name=status]').count(), 1);
+  assert.equal(await page.locator('select[name=topic]').count(), 1);
   await page.waitForLoadState('networkidle');
   assertNoApiRequests(requests, { catalogImages: true });
   assertNoExternalRequests(requests, stat.origin);
@@ -1523,6 +3084,69 @@ test('статика: открытая демо-админка работает 
   await mobile.goto(stat.route('/admin'));
   await mobile.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
   await assertNoHorizontalOverflow(mobile, 'мобильная демо-админка');
+  await mobile.goto(stat.route('/admin/requests'));
+  await mobile.getByRole('heading', { name: 'Заявки', exact: true }).waitFor();
+  await mobile.getByText('В демо-режиме заявок нет.').waitFor();
+  await assertNoHorizontalOverflow(mobile, 'мобильный список заявок в демо');
+  await mobile.waitForLoadState('networkidle');
+  assertNoApiRequests(mobileRequests, { catalogImages: true });
+  assertNoExternalRequests(mobileRequests, stat.origin);
+});
+
+test('статика: каталог в демо-админке доступен только для просмотра без запросов к API', { timeout: 90000 }, async (t) => {
+  const stat = await startStaticServer(t);
+  const { page, requests } = await newPage(t, { favoritesKey: favoritesDemoKey });
+  await page.goto(stat.route('/admin/products'));
+  await page.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  await page.getByText(/Демо-режим: товары доступны для просмотра/).waitFor();
+  const visibility = page.locator('.admin-product-actions input[type=checkbox]');
+  assert.equal(await visibility.count(), 6);
+  for (let index = 0; index < 6; index += 1) {
+    assert.equal(await visibility.nth(index).isDisabled(), true);
+  }
+
+  const seedCard = page.locator('.admin-product-card').filter({ hasText: 'Встроенный шкаф в спальню' });
+  await seedCard.getByRole('link', { name: 'Открыть' }).click();
+  await page.waitForURL((url) => url.hash === '#/admin/products/product-01');
+  await page.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Название товара').inputValue(), 'Встроенный шкаф в спальню');
+  assert.equal(await page.getByLabel('Название товара').isDisabled(), true);
+  assert.equal(await page.getByLabel('Показывать товар на сайте').isDisabled(), true);
+  assert.equal(await page.getByRole('button', { name: 'Сохранить товар' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Удалить товар' }).count(), 0);
+  await page.locator('.admin-photo-item img').first().waitFor();
+  await assertImagesLoaded(page, '.admin-photo-item img');
+  assert.equal(await page.getByLabel('Добавить фотографии').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Сделать обложкой' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Удалить' }).count(), 0);
+  await page.getByText('В демо-режиме фотографии доступны только для просмотра.').waitFor();
+  assert.ok(normalize(await page.locator('.admin-photo-item').first().innerText()).includes('Обложка'));
+
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await nav.getByRole('link', { name: 'Категории', exact: true }).click();
+  await page.waitForURL((url) => url.hash === '#/admin/categories');
+  await page.getByRole('heading', { name: 'Категории', exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.admin-category-item').length === 3);
+  assert.equal(await page.locator('input[name=category-name]').count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Переименовать' }).count(), 0);
+  assert.equal(await page.getByRole('button', { name: 'Удалить' }).count(), 0);
+  await page.waitForLoadState('networkidle');
+  assertNoApiRequests(requests, { catalogImages: true });
+  assertNoExternalRequests(requests, stat.origin);
+
+  const { page: mobile, requests: mobileRequests } = await newPage(t, {
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    favoritesKey: favoritesDemoKey,
+  });
+  await mobile.goto(stat.route('/admin/products'));
+  await mobile.getByRole('heading', { name: 'Товары', exact: true }).waitFor();
+  await mobile.waitForFunction(() => document.querySelectorAll('.admin-product-card').length === 6);
+  await assertNoHorizontalOverflow(mobile, 'мобильный список товаров админки');
+  await mobile.goto(stat.route('/admin/products/product-01'));
+  await mobile.getByRole('heading', { name: 'Редактирование товара', exact: true }).waitFor();
+  await assertNoHorizontalOverflow(mobile, 'мобильная карточка товара админки');
   await mobile.waitForLoadState('networkidle');
   assertNoApiRequests(mobileRequests, { catalogImages: true });
   assertNoExternalRequests(mobileRequests, stat.origin);

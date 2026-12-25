@@ -1,96 +1,147 @@
-import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useAuth } from '../data/auth';
-import { authErrorMessage } from '../data/auth-contract';
+import { Link } from 'react-router-dom';
+import { admin } from '#admin-adapter';
+import { requestTopics } from '../data/requests';
+import { formatRequestDate, requestStatuses } from '../domain/admin-requests';
+import { useResource } from '../data/use-resource';
+import DataStatus from '../ui/DataStatus';
 import Icon from '../ui/Icon';
 
-export default function AdminPage() {
-  const { admin, demo, logout } = useAuth();
-  const navigate = useNavigate();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState('');
-  const inFlight = useRef(false);
+const loadOverview = () => admin.getOverview();
 
-  async function handleLogout() {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setPending(true);
-    setError('');
-    try {
-      await logout();
-    } catch (logoutError) {
-      setError(authErrorMessage(logoutError, 'Не удалось выйти. Повторите попытку.'));
-      inFlight.current = false;
-      setPending(false);
-    }
-  }
+export default function AdminPage() {
+  const resource = useResource(loadOverview, 'overview');
+  const overview = resource.data;
+  const recentRequests = overview?.recentRequests ?? [];
 
   return (
-    <div className="container admin-page">
+    <div className="admin-page">
       <div className="admin-page-head">
         <div>
           <p className="eyebrow">Администрирование</p>
-          <h1>Панель управления</h1>
-          <p className="admin-lead">Оболочка административного раздела КАРКАС 2.0.</p>
+          <h1 tabIndex={-1}>Панель управления</h1>
+          <p className="admin-lead">
+            {admin.readOnly
+              ? 'Просмотр демонстрационного каталога и заявок: категории, товары, цены, видимость и обращения.'
+              : 'Управление категориями, товарами, ценами, характеристиками, видимостью и заявками на сайте.'}
+          </p>
         </div>
-        {!demo && (
-          <div className="admin-account">
-            <div>
-              <span className="admin-account-label">Администратор</span>
-              <strong>{admin?.email}</strong>
-            </div>
-            <button type="button" className="tool-secondary admin-logout" disabled={pending}
-              onClick={handleLogout}>
-              {pending ? 'Выходим…' : 'Выйти'}
-            </button>
+        {!admin.readOnly && (
+          <div className="tool-actions">
+            <Link className="tool-secondary admin-secondary-link" to="/">Открыть сайт</Link>
+            <Link className="button admin-primary-link" to="/admin/products/new">
+              Добавить товар <Icon name="arrow" />
+            </Link>
           </div>
         )}
       </div>
 
-      {error && <p className="tool-error admin-form-error" role="alert">{error}</p>}
-
-      {demo ? (
-        <section className="admin-panel admin-demo-panel" aria-labelledby="admin-demo-title">
-          <h2 id="admin-demo-title">Открытая демо-админка</h2>
-          <p>
-            В статическом демо вход не требуется: раздел открыт без пароля и не обращается
-            к серверному API.
-          </p>
-          <p>
-            Редактирование каталога, изображения и заявки появятся на следующих этапах.
-            Сейчас доступна только оболочка раздела.
-          </p>
-          <div className="tool-actions admin-demo-actions">
-            <span className="admin-mode-badge">Демо-режим</span>
-            <button type="button" className="tool-secondary" onClick={() => navigate('/catalog')}>
-              Открыть каталог <Icon name="arrow" />
-            </button>
-          </div>
-        </section>
+      {!overview ? (
+        <DataStatus resource={resource} />
       ) : (
-        <div className="admin-grid">
-          <section className="admin-panel admin-welcome" aria-labelledby="admin-welcome-title">
-            <p className="eyebrow">Сессия активна</p>
-            <h2 id="admin-welcome-title">Добро пожаловать</h2>
-            <p>
-              Доступ к защищённому разделу подтверждён сервером. Сессия сохраняется после
-              перезагрузки страницы и завершается по кнопке выхода или по истечении срока.
-            </p>
-            <dl className="admin-session-list">
-              <div><dt>E-mail</dt><dd>{admin?.email}</dd></div>
-              <div><dt>Режим</dt><dd>Серверный</dd></div>
-              <div><dt>Срок сессии</dt><dd>12 часов</dd></div>
-            </dl>
+        <>
+          {admin.readOnly && (
+            <section className="admin-panel admin-demo-panel" aria-labelledby="admin-demo-title">
+              <h2 id="admin-demo-title">Открытая демо-админка</h2>
+              <p>
+                В статическом демо вход не требуется: раздел открыт без пароля и не обращается
+                к серверному API. Данные каталога доступны для просмотра.
+              </p>
+              <p>
+                Редактирование каталога, изображений и статусов заявок появится в интерактивном демо
+                на следующем этапе.
+              </p>
+              <div className="tool-actions admin-demo-actions">
+                <span className="admin-mode-badge">Демо-режим</span>
+                <Link className="tool-secondary admin-secondary-link" to="/admin/products">
+                  Открыть товары <Icon name="arrow" />
+                </Link>
+                <Link className="tool-secondary admin-secondary-link" to="/admin/requests">
+                  Открыть заявки <Icon name="arrow" />
+                </Link>
+                <Link className="tool-secondary admin-secondary-link" to="/catalog">
+                  Открыть каталог <Icon name="arrow" />
+                </Link>
+              </div>
+            </section>
+          )}
+
+          <dl className="admin-stats" aria-label="Сводка по каталогу и заявкам">
+            <div className="admin-stat">
+              <dt>Категории</dt>
+              <dd>{overview.counts.categories}</dd>
+            </div>
+            <div className="admin-stat">
+              <dt>Товары всего</dt>
+              <dd>{overview.counts.products}</dd>
+            </div>
+            <div className="admin-stat">
+              <dt>Опубликовано</dt>
+              <dd>{overview.counts.visibleProducts}</dd>
+            </div>
+            <div className="admin-stat">
+              <dt>Скрыто</dt>
+              <dd>{overview.counts.hiddenProducts}</dd>
+            </div>
+            <div className="admin-stat">
+              <dt>Заявки всего</dt>
+              <dd>{overview.counts.requests}</dd>
+            </div>
+            <div className="admin-stat">
+              <dt>Новые заявки</dt>
+              <dd>{overview.counts.newRequests}</dd>
+            </div>
+          </dl>
+
+          <section className="admin-panel admin-form-section" aria-labelledby="admin-recent-requests-title">
+            <div className="admin-section-head">
+              <h2 id="admin-recent-requests-title">Последние заявки</h2>
+              <Link className="tool-secondary admin-small admin-secondary-link" to="/admin/requests">
+                Все заявки
+              </Link>
+            </div>
+            {recentRequests.length > 0 ? (
+              <ul className="admin-request-list admin-request-list-compact">
+                {recentRequests.map((item) => (
+                  <li key={item.id} className="admin-request-card">
+                    <div className="admin-request-info">
+                      <h3>
+                        <Link to={`/admin/requests/${item.id}`}>
+                          {item.productName || 'Без изделия'}
+                        </Link>
+                      </h3>
+                      <p className="admin-meta">
+                        {requestTopics[item.topic] ?? 'Обращение'} · {formatRequestDate(item.createdAt)}
+                      </p>
+                    </div>
+                    <span className={`admin-status admin-status-${item.status}`}>
+                      {requestStatuses[item.status] ?? item.status}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="admin-hint">Заявок пока нет.</p>
+            )}
           </section>
-          <section className="admin-panel" aria-labelledby="admin-next-title">
-            <p className="eyebrow">Следующий этап</p>
-            <h2 id="admin-next-title">Разделы в разработке</h2>
-            <p>
-              Редактирование каталога, загрузка изображений и просмотр заявок появятся позже.
-              В этой версии реализованы вход, выход и защита административного контура.
-            </p>
+
+          <section className="admin-panel admin-form-section" aria-labelledby="admin-sections-title">
+            <h2 id="admin-sections-title">Разделы каталога</h2>
+            <div className="admin-section-links">
+              <Link className="admin-section-link" to="/admin/products">
+                <strong>Товары</strong>
+                <span>Цены, размеры, характеристики и видимость товаров на сайте.</span>
+              </Link>
+              <Link className="admin-section-link" to="/admin/categories">
+                <strong>Категории</strong>
+                <span>Названия, адреса страниц и порядок категорий в каталоге.</span>
+              </Link>
+              <Link className="admin-section-link" to="/admin/requests">
+                <strong>Заявки</strong>
+                <span>Обращения с сайта, снимки изделий и смет, статусы обработки.</span>
+              </Link>
+            </div>
           </section>
-        </div>
+        </>
       )}
     </div>
   );

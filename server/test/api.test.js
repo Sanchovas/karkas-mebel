@@ -31,7 +31,7 @@ test('migration and seed are replay-safe and preserve edits and removals', async
   const f = await fixture(t);
   const count = (table) => f.db.prepare(`SELECT count(*) AS total FROM ${table}`).get().total;
   initializeDatabase(f.db);
-  assert.equal(count('schema_migrations'), 3);
+  assert.equal(count('schema_migrations'), 5);
   assert.equal(count('seed_runs'), 1);
   assert.equal(count('categories'), 3);
   assert.equal(count('products'), 6);
@@ -96,7 +96,10 @@ test('migration 002 upgrades a database initialized with only migration 001', as
   try {
     const migrations = upgraded.prepare('SELECT filename FROM schema_migrations ORDER BY filename').all()
       .map(({ filename }) => filename);
-    assert.deepEqual(migrations, ['001-initial.sql', '002-updated-at-triggers.sql', '003-admin-auth.sql']);
+    assert.deepEqual(migrations, [
+      '001-initial.sql', '002-updated-at-triggers.sql', '003-admin-auth.sql',
+      '004-admin-panel.sql', '005-requests-cursor-indexes.sql',
+    ]);
     const before = upgraded.prepare('SELECT name, created_at FROM categories WHERE id = ?').get('legacy-category');
     assert.equal(before.name, 'Старая категория');
     upgraded.prepare('UPDATE categories SET updated_at = ? WHERE id = ?')
@@ -347,12 +350,17 @@ test('body limits, parse errors and rate limiting use structured errors', async 
 test('the public API has no administrative reads, writes or uploads', async (t) => {
   const { url } = await fixture(t);
   for (const [method, path] of [
-    ['GET', '/requests'], ['GET', '/requests/some-id'], ['GET', '/admin/requests'], ['POST', '/admin/login'],
+    ['GET', '/requests'], ['GET', '/requests/some-id'], ['POST', '/admin/login'],
     ['POST', '/products'], ['PATCH', `/products/${bedroom.slug}`], ['DELETE', '/categories/demo'], ['POST', '/uploads'],
   ]) {
     const response = await fetch(`${url}/api${path}`, { method });
     assert.equal(response.status, 404);
     assert.equal((await response.json()).error.code, 'not_found');
+  }
+  for (const path of ['/admin/requests', '/admin/requests/some-id', '/admin/overview']) {
+    const response = await fetch(`${url}/api${path}`);
+    assert.equal(response.status, 401, path);
+    assert.equal((await response.json()).error.code, 'unauthenticated');
   }
 });
 
