@@ -12,8 +12,10 @@ function absoluteOpenGraphImage(origin) {
       handler(_options, bundle) {
         const page = bundle['index.html'];
         if (page?.type !== 'asset') return;
-        page.source = String(page.source).replace(/(<meta property="og:image" content=")(\/[^"]+)/,
-          (_, opening, path) => opening + new URL(path, origin).href);
+        page.source = String(page.source).replace(
+          /(<meta (?:property="og:image(?::url|:secure_url)?"|name="twitter:image") content=")(\/[^"]+)(")/g,
+          (_, opening, path, closing) => opening + new URL(path, origin).href + closing,
+        );
       },
     },
   };
