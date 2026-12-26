@@ -1,7 +1,7 @@
 import { useFavorites } from '../data/favorites';
 import Icon from './Icon';
 
-export default function FavoriteButton({ product, showLabel = false, onRemove }) {
+export default function FavoriteButton({ product, onRemove }) {
   const { ids, toggle } = useFavorites();
   const saved = ids.includes(product.id);
 
@@ -12,7 +12,6 @@ export default function FavoriteButton({ product, showLabel = false, onRemove })
         if (saved) onRemove?.();
       }}>
       <Icon name="heart" />
-      {showLabel && <span>{saved ? 'В избранном' : 'В избранное'}</span>}
     </button>
   );
 }

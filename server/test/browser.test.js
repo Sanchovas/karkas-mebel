@@ -326,12 +326,13 @@ async function startStaticServer(t) {
 }
 
 async function newPage(t, options = {}) {
-  const { viewport, isMobile = false, favorites, favoritesKey = favoritesServerKey } = options;
+  const { viewport, isMobile = false, hasTouch = isMobile, favorites, favoritesKey = favoritesServerKey } = options;
   const instance = await getBrowser();
   const context = await instance.newContext({
     viewport: viewport ?? { width: 1280, height: 800 },
     locale: 'ru-RU',
-    ...(isMobile && { isMobile: true, hasTouch: true }),
+    isMobile,
+    hasTouch,
   });
   if (favorites !== undefined) {
     await context.addInitScript(({ key, value }) => {
@@ -644,7 +645,20 @@ async function submitServerRequest(page) {
   const receipt = await response.json();
   const success = page.locator('.request-success');
   await success.waitFor();
-  return { request, response, body, receipt, successText: normalize(await success.textContent()) };
+  await assertRequestConfirmation(page, receipt.id);
+  return { request, response, body, receipt };
+}
+
+async function assertRequestConfirmation(page, receiptId, demo = false) {
+  const confirmation = page.locator('.request-success');
+  await confirmation.getByRole('heading', { name: 'Заявка сохранена' }).waitFor();
+  assert.equal(await page.locator('.request-layout').count(), 0);
+  assert.equal(await confirmation.getByRole('link', { name: 'В каталог' }).count(), 1);
+  assert.equal(await confirmation.getByRole('link', { name: 'На главную' }).count(), 1);
+  assert.equal(await confirmation.getByRole('link', { name: 'Открыть демо-админку' }).count(), demo ? 1 : 0);
+  const text = await confirmation.innerText();
+  assert.doesNotMatch(text, /DEMO-[\da-f]+|[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}/i);
+  if (receiptId) assert.ok(!text.includes(receiptId));
 }
 
 async function assertNoDemoWording(page) {
@@ -693,7 +707,7 @@ test('сервер: главная страница и каталог получ
   );
   await waitForCardCount(page, 3);
   assert.deepEqual(await cardNames(page), ['Шкаф в прихожую', 'Гардеробная со стеклом', 'ТВ-зона со стеллажом']);
-  await assertImagesLoaded(page, '.hero-figure img, .product-card img');
+  await assertImagesLoaded(page, '.hero-image, .product-card img');
 
   const productsResponsePromise = waitForApi(page, '/api/products');
   await page.locator('.home-catalog-link').click();
@@ -828,6 +842,10 @@ test('сервер: страница изделия, похожие, прямо�
   await page.waitForURL((url) => url.pathname === '/product/shkaf-v-prihozhuyu');
   await page.getByRole('heading', { level: 1, name: detail.name }).waitFor();
   assert.equal(await page.locator('.product-specs > div').count(), detail.specifications.length + 1);
+  assert.equal(await page.locator('.product-specification').getAttribute('open'), '');
+  await page.locator('.product-specification summary').click();
+  assert.equal(await page.locator('.product-specification').getAttribute('open'), null);
+  await page.locator('.product-specification summary').click();
   const specsText = normalize(await page.locator('.product-specs').innerText());
   assert.ok(specsText.includes('2400 × 2650 × 600 мм'));
   for (const specification of detail.specifications) {
@@ -978,7 +996,18 @@ test('сервер: конфигуратор и калькулятор сохр�
   const scenario = await configureAndCalculate(page, 'path');
   assert.equal(await page.getByLabel('Тема обращения').inputValue(), 'estimate');
   assertRequestFormSummary(normalize(await page.locator('.request-summary').innerText()), scenario.estimate);
-  assert.match(await page.locator('.test-contact').innerText(), /preview@example\.invalid/);
+  assert.ok(!(await page.locator('main').innerText()).includes(testContact.id));
+  await page.getByLabel('Тема обращения').selectOption('project');
+  await page.getByRole('link', { name: 'Изменить в калькуляторе' }).click();
+  assert.equal(await page.locator('input[name=width]').inputValue(), '4000');
+  await page.locator('input[name=width]').fill('4100');
+  await page.getByRole('button', { name: 'Далее' }).click();
+  assert.equal(await page.locator('input[type=radio][value=comfort]').isChecked(), true);
+  assert.equal(await page.getByRole('checkbox', { name: 'Дополнительные полки' }).isChecked(), true);
+  await page.getByRole('button', { name: 'Далее' }).click();
+  await page.getByRole('link', { name: 'Оставить заявку' }).click();
+  assert.equal(await page.getByLabel('Тема обращения').inputValue(), 'project');
+  assert.match(await page.locator('.request-summary').innerText(), /4100 × 2800 × 450 мм/);
   assertNoExternalRequests(requests, server.baseUrl);
 });
 
@@ -987,7 +1016,7 @@ test('сервер: общая заявка сохраняется без выд
   const { page, requests } = await newPage(t);
   await page.goto(`${server.baseUrl}/contacts`);
   await page.getByRole('heading', { name: 'Заявка на мебель' }).waitFor();
-  assert.match(await page.locator('.test-contact').innerText(), /preview@example\.invalid/);
+  assert.ok(!(await page.locator('main').innerText()).includes(testContact.id));
   assert.ok(normalize(await page.locator('.request-summary').innerText()).includes('Общее обращение по проектированию мебели'));
   await page.getByLabel('Тема обращения').selectOption('project');
   const result = await submitServerRequest(page);
@@ -1001,7 +1030,6 @@ test('сервер: общая заявка сохраняется без выд
   });
   assert.equal(result.receipt.mode, 'server');
   assert.match(result.receipt.id, uuidPattern);
-  assert.equal(result.successText, `Заявка ${result.receipt.id} сохранена на сервере.`);
   await assertNoDemoWording(page);
 
   const rows = await databaseRows(server, (db) => ({
@@ -1033,7 +1061,6 @@ test('сервер: заявка на изделие сохраняет серв
   const result = await submitServerRequest(page);
   assert.equal(result.response.status(), 201);
   assert.deepEqual(result.body.context, { product: { id: 'product-02', slug: 'shkaf-v-prihozhuyu' } });
-  assert.equal(result.successText, `Заявка ${result.receipt.id} сохранена на сервере.`);
   await assertNoDemoWording(page);
 
   const productResponse = await fetch(`${server.baseUrl}/api/products/shkaf-v-prihozhuyu`);
@@ -1074,7 +1101,6 @@ test('сервер: заявка с конфигурацией и расчёто
     configuration: scenario.configuration,
     calculation: { input: scenario.input },
   });
-  assert.equal(result.successText, `Заявка ${result.receipt.id} сохранена на сервере.`);
   await assertNoDemoWording(page);
 
   const rows = await databaseRows(server, (db) => ({
@@ -1200,7 +1226,7 @@ test('сервер: незавершённая отправка заявки б�
   assert.equal(routeHits, 1);
   assert.equal(postRequests, 1);
   assert.equal(await databaseRows(server, (db) => db.prepare('SELECT count(*) AS total FROM requests').get().total), 1);
-  assert.match(normalize(await page.locator('.request-success').textContent()), /^Заявка [\da-f-]{36} сохранена на сервере\.$/);
+  await assertRequestConfirmation(page);
 });
 
 test('сервер: защита /admin, вход, восстановление сессии, CSRF в памяти и выход', { timeout: 90000 }, async (t) => {
@@ -2047,7 +2073,7 @@ test('сервер: управление фотографиями — WebP, по
     const url = new URL(response.url());
     return response.request().method() === 'PUT' && url.pathname === `${uploadPath}/order`;
   });
-  await photoItem(uploadedPng.id).getByRole('button', { name: 'Раньше' }).click();
+  await photoItem(uploadedPng.id).getByRole('button', { name: 'Влево' }).click();
   const firstReorder = await firstReorderResponse;
   assert.equal(firstReorder.status(), 200);
   assert.deepEqual(firstReorder.request().postDataJSON(), {
@@ -2077,7 +2103,7 @@ test('сервер: управление фотографиями — WebP, по
     const url = new URL(response.url());
     return response.request().method() === 'PUT' && url.pathname === `${uploadPath}/order`;
   });
-  await photoItem(uploadedPng.id).getByRole('button', { name: 'Позже' }).focus();
+  await photoItem(uploadedPng.id).getByRole('button', { name: 'Вправо' }).focus();
   await page.keyboard.press('Enter');
   const moveResponse = await moveResponsePromise;
   assert.equal(moveResponse.status(), 200);
@@ -2771,8 +2797,12 @@ test('сервер: фокус заголовков, ошибки полей и 
   await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
   await page.waitForFunction(() => document.querySelectorAll('.admin-nav-link').length === 4);
   await assertNoHorizontalOverflow(page, 'админка 320 px');
+  const navToggle = page.getByRole('button', { name: 'Разделы администрирования' });
+  assert.equal(await navToggle.getAttribute('aria-expanded'), 'false');
+  await navToggle.focus();
+  await page.keyboard.press('Enter');
   const navLinks = page.getByRole('navigation', { name: 'Разделы администрирования' }).getByRole('link');
-  await navLinks.nth(0).focus();
+  await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
   await page.keyboard.press('Tab');
@@ -2788,9 +2818,13 @@ test('сервер: фокус заголовков, ошибки полей и 
   const navMetrics = await page.locator('.admin-nav').evaluate((element) => ({
     clientWidth: element.clientWidth,
     scrollWidth: element.scrollWidth,
+    columns: getComputedStyle(element).gridTemplateColumns.split(' ').length,
   }));
-  assert.ok(navMetrics.scrollWidth > navMetrics.clientWidth,
-    `Меню должно прокручиваться внутри панели: ${JSON.stringify(navMetrics)}`);
+  assert.equal(navMetrics.columns, 1);
+  assert.equal(navMetrics.scrollWidth, navMetrics.clientWidth);
+  await page.keyboard.press('Escape');
+  assert.equal(await navToggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(await navToggle.evaluate((element) => document.activeElement === element), true);
   await assertNoHorizontalOverflow(page, 'админка 320 px после клавиатуры');
   assertNoExternalRequests(requests, server.baseUrl);
 });
@@ -2942,7 +2976,7 @@ test('статика: главная, три категории, шесть из
     ['Встроенные шкафы', 'Гардеробные', 'Стеллажи и ТВ-зоны'],
   );
   await waitForCardCount(page, 3);
-  await assertImagesLoaded(page, '.hero-figure img, .product-card img');
+  await assertImagesLoaded(page, '.hero-image, .product-card img');
   await page.locator('.home-catalog-link').click();
   await page.waitForURL((url) => url.hash.startsWith('#/catalog'));
   await waitForCardCount(page, 6);
@@ -3013,6 +3047,10 @@ test('статика: страница изделия, похожие и пря�
   await page.waitForURL((url) => url.hash.startsWith('#/product/shkaf-v-prihozhuyu'));
   await page.getByRole('heading', { level: 1, name: 'Шкаф в прихожую' }).waitFor();
   await assertImagesLoaded(page, '.product-gallery img');
+  assert.equal(await page.locator('.product-specification').getAttribute('open'), '');
+  await page.locator('.product-specification summary').press('Enter');
+  assert.equal(await page.locator('.product-specification').getAttribute('open'), null);
+  await page.locator('.product-specification summary').press('Enter');
   const specs = normalize(await page.locator('.product-specs').innerText());
   assert.ok(specs.includes('2400 × 2650 × 600 мм'));
   assert.ok(specs.includes('МДФ, эмаль'));
@@ -3062,11 +3100,11 @@ test('статика: смета, сохранение заявки, смена 
   const scenario = await configureAndCalculate(page, 'hash');
   assert.equal(await page.getByLabel('Тема обращения').inputValue(), 'estimate');
   assertRequestFormSummary(normalize(await page.locator('.request-summary').innerText()), scenario.estimate);
-  assert.match(await page.locator('.test-contact').innerText(), /preview@example\.invalid/);
+  assert.ok(!(await page.locator('main').innerText()).includes(testContact.id));
   await page.getByRole('button', { name: /Создать демо-заявку/ }).click();
   const success = page.locator('.request-success');
   await success.waitFor();
-  assert.match(normalize(await success.textContent()), /^Демо-заявка DEMO-[0-9a-f]+ сохранена в этом браузере\.$/);
+  await assertRequestConfirmation(page, undefined, true);
   assert.equal(await page.locator('.tool-error').count(), 0);
 
   await page.goto(stat.route('/admin/requests'));
@@ -3484,6 +3522,9 @@ async function mobileSmoke(t, { mode, baseUrl, route, favoriteButtonName }) {
 
   await page.goto(route('/contacts'));
   await page.getByRole('heading', { name: 'Заявка на мебель' }).waitFor();
+  assert.equal(await page.locator('.contact-page .listing-heading h1 + p').textContent(), mode === 'hash'
+    ? 'Это демонстрационная заявка. Вводить личные данные не требуется. Заявка сохранится в вашем браузере и будет доступна в демо-админке.'
+    : 'Выберите тему и проверьте данные заявки.');
   assert.equal(await page.getByLabel('Тема обращения').isVisible(), true);
   assert.equal(await page.getByRole('button', { name: favoriteButtonName }).isVisible(), true);
   await assertNoHorizontalOverflow(page, 'мобильная форма заявки');
@@ -3496,6 +3537,9 @@ test('статика: мобильная навигация админки по�
   const stat = await startStaticServer(t);
   const { page } = await newPage(t, { viewport: { width: 320, height: 740 }, isMobile: true });
   await page.goto(stat.route('/admin'));
+  const toggle = page.getByRole('button', { name: 'Разделы администрирования' });
+  await toggle.focus();
+  await page.keyboard.press('Enter');
   const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
   await nav.getByRole('link', { name: 'Обзор' }).focus();
   for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
@@ -3532,9 +3576,10 @@ test('статика: панель действий не перекрывает 
           await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           const field = element.getBoundingClientRect();
           const panel = element.form.querySelector('.admin-save-panel').getBoundingClientRect();
+          const header = document.querySelector('.admin-header').getBoundingClientRect();
           return {
             focused: element === document.activeElement && element.matches(':focus-visible'),
-            visible: field.top >= 0 && field.bottom <= window.innerHeight,
+            visible: field.top >= header.bottom && field.bottom <= window.innerHeight,
             overlapsPanel: field.bottom > panel.top && field.top < panel.bottom,
           };
         }), { focused: true, visible: true, overlapsPanel: false }, name);
@@ -3542,6 +3587,565 @@ test('статика: панель действий не перекрывает 
     });
   }
 });
+
+async function swipeTouch(page, x, y, endX, endY, cancel = false) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 8; step += 1) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type: 'touchMove',
+        touchPoints: [{ x: x + (endX - x) * step / 8, y: y + (endY - y) * step / 8 }],
+      });
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: cancel ? 'touchCancel' : 'touchEnd', touchPoints: [] });
+  } finally {
+    await cdp.detach();
+  }
+}
+
+const acceptanceViewports = [
+  { width: 320, height: 740 },
+  { width: 375, height: 812 },
+  { width: 390, height: 844 },
+  { width: 768, height: 1024 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+];
+
+for (const mode of ['server', 'demo']) {
+  test(`Главная (${mode}): якоря после загрузки и клавиатурная навигация`, { timeout: 60000 }, async (t) => {
+    const server = mode === 'server' ? await startServer(t) : null;
+    const stat = server ? null : await startStaticServer(t);
+    const route = server ? (path) => `${server.baseUrl}${path}` : stat.route;
+    const { page, requests } = await newPage(t, { viewport: { width: 390, height: 844 }, isMobile: true });
+
+    async function checkAnchor(id) {
+      await page.waitForFunction((anchor) => {
+        const target = document.getElementById(anchor);
+        const header = document.querySelector('.site-header').getBoundingClientRect();
+        const bounds = target?.getBoundingClientRect();
+        return document.activeElement === target && window.scrollY > 0 &&
+          bounds.top >= header.bottom && bounds.bottom < innerHeight;
+      }, id);
+    }
+
+    for (const id of ['process', 'contact']) {
+      await page.goto('about:blank');
+      await page.goto(id === 'contact' && stat ? `${stat.baseUrl}#contact` : route(`/#${id}`));
+      await checkAnchor(id);
+      await page.reload();
+      await checkAnchor(id);
+    }
+    if (stat) {
+      await page.goto(`${stat.baseUrl}#process`);
+      await checkAnchor('process');
+    }
+
+    const brand = page.locator('.site-header .brand');
+    await brand.press('Enter');
+    await page.waitForURL(route('/'));
+    await page.waitForFunction(() => window.scrollY === 0 && document.activeElement?.id === 'main-content');
+    assert.equal(await brand.evaluate((element) => {
+      window.scrollTo(0, 1000);
+      element.click();
+      return window.scrollY;
+    }), 1000);
+    await page.waitForFunction(() => window.scrollY === 0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await brand.evaluate((element) => {
+      window.scrollTo(0, 1000);
+      element.click();
+      return window.scrollY;
+    }), 0);
+
+    const menu = page.locator('.site-header .menu-toggle');
+    const nav = page.locator('#primary-navigation');
+    await menu.press('Enter');
+    await nav.getByRole('link', { name: 'Этапы работы' }).press('Enter');
+    await checkAnchor('process');
+    await menu.press('Enter');
+    const catalogLink = nav.getByRole('link', { name: 'Каталог', exact: true });
+    await catalogLink.press('Enter');
+    await page.getByRole('heading', { name: 'Каталог мебели' }).waitFor();
+    assert.equal(await page.locator('#main-content').evaluate((element) => document.activeElement === element), true);
+    await menu.press('Enter');
+    await catalogLink.press('Enter');
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
+    assert.equal(await menu.evaluate((element) => document.activeElement === element), true);
+    if (stat) assertNoApiRequests(requests);
+  });
+
+  test(`Публичная часть (${mode}): адаптивная компоновка и итог расчёта`, { timeout: 90000 }, async (t) => {
+    const server = mode === 'server' ? await startServer(t) : null;
+    const stat = server ? null : await startStaticServer(t);
+    const route = server ? (path) => `${server.baseUrl}${path}` : stat.route;
+    const { page, requests } = await newPage(t);
+    const screenshotDir = process.env.KARKAS_PUBLIC_SCREENSHOTS;
+    const capture = async (width, name) => {
+      if (!screenshotDir) return;
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: join(screenshotDir, mode, String(width), `${name}.jpg`),
+        animations: 'disabled', quality: 87 });
+    };
+
+    for (const viewport of acceptanceViewports) {
+      const { width, height } = viewport;
+      await page.setViewportSize(viewport);
+      await page.goto('about:blank');
+      await page.goto(route('/'));
+      await page.locator('.hero-image').waitFor();
+      await assertImagesLoaded(page, '.hero-image');
+      await page.evaluate(() => document.fonts.ready);
+      await assertNoHorizontalOverflow(page, `главная, ${width} px`);
+      const hero = await page.locator('.hero-scene').boundingBox();
+      const header = await page.locator('.site-header').boundingBox();
+      assert.equal(await page.evaluate(() => window.scrollY), 0);
+      assert.ok(hero.y - header.height >= 12 && hero.y - header.height <= 16);
+      const categoryList = await page.locator('.categories').boundingBox();
+      const products = await page.locator('.product-section .section-heading').boundingBox();
+      const sectionGap = products.y - (categoryList.y + categoryList.height);
+      if (width >= 1440) {
+        assert.ok(hero.y + hero.height <= height, 'Hero не помещается на первом экране');
+        assert.ok(sectionGap >= 64 && sectionGap <= 80, `Отступ при ${width} px: ${sectionGap}`);
+      } else {
+        assert.ok(sectionGap >= 40 && sectionGap <= 80, `Отступ при ${width} px: ${sectionGap}`);
+      }
+      await capture(width, '01-home');
+
+      const settings = page.locator('.configurator-settings');
+      assert.equal(await settings.getByRole('heading', { name: 'Настройки' }).count(), 1);
+      assert.equal(await settings.getByRole('button', { name: 'Сбросить', exact: true }).count(), 1);
+      const navigation = page.locator('.calculator-navigation');
+      assert.equal(await navigation.locator('nav button').evaluateAll((buttons) =>
+        buttons.every((button) => button.scrollWidth <= button.clientWidth)), true);
+      const reset = navigation.getByRole('button', { name: 'Сбросить расчёт' });
+      const resetBefore = await reset.boundingBox();
+      await page.locator('#calculate').evaluate((element) => element.scrollIntoView());
+      const calculator = page.locator('.calculator');
+      const next = calculator.getByRole('button', { name: 'Далее' });
+      const back = calculator.getByRole('button', { name: 'Назад' });
+      const currentStep = navigation.locator('[aria-current="step"]');
+      const firstStep = await calculator.getByRole('group', { name: 'Тип мебели' }).boundingBox();
+      const nextButton = await next.boundingBox();
+      assert.ok(Math.abs((firstStep.x + firstStep.width) - (nextButton.x + nextButton.width)) <= 1,
+        `Кнопка «Далее» на первом шаге, ${width} px`);
+      for (const step of ['Размеры', 'Материалы', 'Итог']) {
+        await next.click();
+        assert.equal(await currentStep.textContent(), step);
+        await assertNoHorizontalOverflow(page, `шаг «${step}», ${width} px`);
+      }
+      await page.waitForFunction(() => {
+        const section = document.getElementById('calculate');
+        const headerBottom = document.querySelector('.site-header').getBoundingClientRect().bottom;
+        const distance = section.getBoundingClientRect().top - headerBottom;
+        return document.activeElement?.textContent === 'Предварительная смета' && Math.abs(distance - 24) <= 1;
+      });
+      const resetAfter = await reset.boundingBox();
+      assert.equal(resetAfter.x, resetBefore.x);
+      assert.equal(resetAfter.width, resetBefore.width);
+      const estimate = await page.locator('.calculator .estimate-panel').boundingBox();
+      const parameters = await page.locator('.calculator-parameters').boundingBox();
+      if (width <= 768) assert.ok(estimate.y + estimate.height <= parameters.y);
+      else assert.ok(estimate.x + estimate.width <= parameters.x);
+      await assertNoHorizontalOverflow(page, `итог калькулятора, ${width} px`);
+      await capture(width, '02-estimate');
+      for (const step of ['Материалы', 'Размеры', 'Изделие']) {
+        await back.click();
+        assert.equal(await currentStep.textContent(), step);
+      }
+
+      await page.goto(route('/product/shkaf-v-prihozhuyu'));
+      await page.locator('.gallery-main').waitFor();
+      await assertImagesLoaded(page, '.gallery-main');
+      const specifications = page.locator('.product-specification');
+      assert.equal(await specifications.evaluate((element) => element.open), width > 768);
+      await assertNoHorizontalOverflow(page, `изделие, ${width} px`);
+      await capture(width, '03-product');
+    }
+    if (stat) assertNoApiRequests(requests);
+  });
+
+  test(`Галерея изделия (${mode}): одно и несколько фото на ПК и телефоне`, { timeout: 90000 }, async (t) => {
+    const server = mode === 'server' ? await startServer(t) : null;
+    const stat = server ? null : await startStaticServer(t);
+    const route = server ? (path) => `${server.baseUrl}${path}` : stat.route;
+    if (server) await createBrowserAdmin(server);
+    const productPath = '/product/vstroennyy-shkaf-v-spalnyu';
+
+    for (const isMobile of [false, true]) {
+      await t.test(isMobile ? 'телефон' : 'ПК', async (sizeTest) => {
+        const { page, requests } = await newPage(sizeTest, {
+          viewport: isMobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+          isMobile,
+        });
+        const gallery = page.getByRole('group', { name: 'Галерея фотографий' });
+        const frame = gallery.locator('.gallery-frame');
+        const image = frame.locator('.gallery-main');
+        const previous = gallery.getByRole('button', { name: 'Предыдущая фотография' });
+        const next = gallery.getByRole('button', { name: 'Следующая фотография' });
+        const thumbnails = gallery.getByRole('group', { name: 'Выбор фотографии' }).getByRole('button');
+        const assertStable = async (before) => {
+          const after = await frame.boundingBox();
+          assert.equal(after.width, before.width);
+          assert.equal(after.height, before.height);
+        };
+        const swipe = async (dx, dy, cancel = false) => {
+          await frame.scrollIntoViewIfNeeded();
+          const box = await frame.boundingBox();
+          const x = Math.round(box.x + box.width / 2);
+          const y = Math.round(box.y + box.height / 2);
+          await swipeTouch(page, x, y, x + dx, y + dy, cancel);
+        };
+
+        await page.goto(route('/product/shkaf-v-prihozhuyu'));
+        await image.waitFor();
+        await assertImagesLoaded(page, '.gallery-main');
+        const singleSrc = await image.getAttribute('src');
+        assert.equal(await gallery.getByRole('button').count(), 0);
+        assert.equal(await frame.evaluate((element) => getComputedStyle(element).touchAction), 'auto');
+        await page.keyboard.press('ArrowRight');
+        if (isMobile) await swipe(-120, 0);
+        assert.equal(await image.getAttribute('src'), singleSrc);
+        await assertNoHorizontalOverflow(page, 'одно фото');
+
+        if (!server || !isMobile) {
+          const editPath = '/admin/products/product-01';
+          await page.goto(route(editPath));
+          if (server) {
+            await page.waitForURL((url) => url.pathname === '/admin/login');
+            assert.equal((await loginThroughUi(page)).status(), 200);
+          }
+          const files = await Promise.all([
+            createImageFile(page, { name: 'gallery-wide.png', width: 640, height: 320 }),
+            createImageFile(page, { name: 'gallery-tall.png', width: 280, height: 560 }),
+          ]);
+          await page.getByLabel('Добавить фотографии').setInputFiles(files);
+          await page.getByText('Загружено фотографий: 2.', { exact: true }).waitFor();
+        }
+
+        await page.goto(route(productPath));
+        await thumbnails.nth(2).waitFor();
+        const sources = await thumbnails.locator('img').evaluateAll((images) =>
+          images.map((element) => element.getAttribute('src')));
+        const initial = await frame.boundingBox();
+        const checkActive = async (index) => {
+          await page.waitForFunction((src) =>
+            document.querySelector('.gallery-main')?.getAttribute('src') === src, sources[index]);
+          assert.deepEqual(await thumbnails.evaluateAll((buttons) =>
+            buttons.map((button) => button.getAttribute('aria-pressed') === 'true')),
+          sources.map((_, current) => current === index));
+          assert.match(await gallery.getByRole('status').textContent(), new RegExp(`^Фото ${index + 1} из 3`));
+          await assertStable(initial);
+        };
+
+        await checkActive(0);
+        await (isMobile ? previous.tap() : previous.click());
+        await checkActive(2);
+        assert.equal(await image.getAttribute('height'), '560');
+        assert.equal(await image.evaluate((element) => getComputedStyle(element).animationName), 'gallery-fade-in');
+        await (isMobile ? next.tap() : next.click());
+        await checkActive(0);
+        await thumbnails.nth(1).click();
+        await checkActive(1);
+        assert.equal(await image.getAttribute('width'), '640');
+        await thumbnails.nth(1).press('ArrowRight');
+        await checkActive(2);
+        assert.equal(await thumbnails.nth(1).evaluate((element) => document.activeElement === element), true);
+        await thumbnails.nth(1).press('ArrowLeft');
+        await checkActive(1);
+        await page.getByRole('link', { name: 'Рассчитать стоимость' }).first().press('ArrowRight');
+        await checkActive(1);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await next.click();
+        await checkActive(2);
+        assert.equal(await image.evaluate((element) => getComputedStyle(element).animationName), 'none');
+
+        if (isMobile) {
+          await swipe(-120, 4, true);
+          await checkActive(2);
+          await swipe(-120, 4);
+          await checkActive(0);
+          await swipe(120, -4);
+          await checkActive(2);
+          const beforeScroll = await page.evaluate(() => window.scrollY);
+          await swipe(12, -145);
+          await page.waitForFunction((before) => window.scrollY > before + 30, beforeScroll);
+          await checkActive(2);
+        }
+        await assertImagesLoaded(page, '.product-gallery img');
+        await assertNoHorizontalOverflow(page, 'галерея с несколькими фото');
+
+        if (!server || isMobile) {
+          await page.goto(route('/admin/products/product-01'));
+          if (server) {
+            await page.waitForURL((url) => url.pathname === '/admin/login');
+            assert.equal((await loginThroughUi(page)).status(), 200);
+          }
+          await page.locator('.admin-photo-item').nth(1).getByRole('button', { name: 'Сделать обложкой' }).click();
+          await page.getByText('Фотография выбрана обложкой.', { exact: true }).waitFor();
+          await page.goto(route(productPath));
+          await image.waitFor();
+          assert.equal(await image.getAttribute('width'), '640');
+          await assertStable(initial);
+          await thumbnails.nth(1).click();
+          await assertImagesLoaded(page, '.gallery-main');
+          const square = await image.evaluate((element) => {
+            const { width, height } = element.getBoundingClientRect();
+            return {
+              ratio: element.naturalWidth / element.naturalHeight,
+              fittedWidth: Math.min(width, height * element.naturalWidth / element.naturalHeight) / width,
+              fit: getComputedStyle(element).objectFit,
+            };
+          });
+          assert.equal(square.ratio, 1);
+          assert.ok(square.fittedWidth >= 0.75, 'Широкая обложка уменьшила квадратное фото');
+          assert.equal(square.fit, 'contain');
+        }
+        if (!server) assertNoApiRequests(requests, { catalogImages: true });
+      });
+    }
+  });
+}
+
+async function dragAdminItem(page, rows, from, to, input) {
+  const handle = rows.nth(from).locator('.admin-drag-handle');
+  await handle.scrollIntoViewIfNeeded();
+  await rows.nth(to).scrollIntoViewIfNeeded();
+  const source = await handle.boundingBox();
+  const target = await rows.nth(to).boundingBox();
+  const x = Math.round(source.x + source.width / 2);
+  const y = Math.round(source.y + source.height / 2);
+  const endX = Math.round(target.x + target.width / 2);
+  const endY = Math.round(target.y + Math.min(target.height / 2, 60));
+  if (input === 'mouse' || input === 'escape') {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(endX, endY, { steps: 8 });
+    if (input === 'escape') {
+      await page.locator('[data-sort-state="dragging"]').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('[data-sort-state]').first().waitFor({ state: 'detached' });
+    }
+    await page.mouse.up();
+    return;
+  }
+  await swipeTouch(page, x, y, endX, endY, input === 'cancel');
+}
+
+for (const mode of ['server', 'demo']) {
+  test(`UX админки (${mode}): сортировка и адаптивные разделы`, { timeout: 180000 }, async (t) => {
+    const server = mode === 'server' ? await startServer(t) : null;
+    const stat = server ? null : await startStaticServer(t);
+    const route = server ? (path) => `${server.baseUrl}${path}` : stat.route;
+    const { page, requests } = await newPage(t, { hasTouch: true });
+    const screenshotDir = process.env.KARKAS_ADMIN_SCREENSHOTS;
+    const widths = acceptanceViewports.map(({ width }) => width);
+    const viewport = (width) => acceptanceViewports.find((size) => size.width === width);
+    const capture = async (width, name, fullPage = true) => {
+      if (!screenshotDir) return;
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        await Promise.all([...document.images].map((image) => {
+          image.loading = 'eager';
+          return image.decode().catch(() => {});
+        }));
+      });
+      await page.screenshot({
+        path: join(screenshotDir, mode, String(width), `${name}.jpg`),
+        animations: 'disabled', fullPage, quality: 87,
+      });
+    };
+
+    if (server) {
+      await createBrowserAdmin(server);
+      const request = await fetch(`${server.baseUrl}/api/requests`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ version: 1, topic: 'project', contact: testContact, context: {} }),
+      });
+      assert.equal(request.status, 201);
+      await page.goto(route('/admin/login'));
+      await page.getByLabel('Пароль', { exact: true }).waitFor();
+      for (const width of widths) {
+        await page.setViewportSize(viewport(width));
+        await assertNoHorizontalOverflow(page, `вход, ${width} px`);
+        await capture(width, '00-login');
+      }
+      assert.equal((await loginThroughUi(page)).status(), 200);
+      await page.getByRole('heading', { name: 'Панель управления', exact: true }).waitFor();
+    } else {
+      await page.goto(route('/contacts'));
+      await page.getByLabel('Тема обращения').selectOption('project');
+      await page.getByRole('button', { name: 'Создать демо-заявку' }).click();
+      await page.locator('.request-success').waitFor();
+    }
+
+    const categoriesPath = '/admin/categories';
+    const productPath = '/admin/products/product-01';
+    const categories = page.locator('.admin-category-item');
+    const photos = page.locator('.admin-photo-item[data-sort-id]');
+    const idsOf = (items) => items.evaluateAll((elements) => elements.map((element) => element.dataset.sortId));
+
+    async function checkSorting({ path, rows, success, earlier, cover, count, apiPath }) {
+      await page.setViewportSize(viewport(1440));
+      await page.goto(route(path));
+      if (cover) {
+        await rows.first().waitFor();
+        const files = ['project-2.webp', 'project-3.webp'].map((name) => join(root, 'assets', name));
+        await page.getByLabel('Добавить фотографии').setInputFiles(files);
+        await page.getByText('Загружено фотографий: 2.', { exact: true }).waitFor();
+      }
+      await rows.nth(count - 1).waitFor();
+      const [first, second, third] = await idsOf(rows);
+      const verify = async (order) => {
+        assert.deepEqual(await idsOf(rows), order);
+        if (cover) {
+          assert.equal(await rows.first().locator('.admin-cover-badge').textContent(), 'Обложка');
+          assert.equal(await rows.first().evaluate((element) => element.classList.contains('admin-photo-cover')), true);
+          assert.equal(await page.locator('.admin-cover-badge').count(), 1);
+        }
+      };
+      const requestCount = requests.filter((url) => new URL(url).pathname.endsWith('/order')).length;
+      const demoBeforeDrag = server ? null : await readDemoState(page);
+      await dragAdminItem(page, rows, 2, 0, 'escape');
+      assert.equal(requests.filter((url) => new URL(url).pathname.endsWith('/order')).length, requestCount);
+      if (!server) assert.deepEqual(await readDemoState(page), demoBeforeDrag);
+      await verify([first, second, third]);
+      await page.reload();
+      await rows.nth(count - 1).waitFor();
+      await verify([first, second, third]);
+
+      await dragAdminItem(page, rows, 2, 0, 'mouse');
+      const orderStatus = page.getByRole('status').filter({ hasText: success });
+      await orderStatus.waitFor();
+      assert.equal(await orderStatus.evaluate((element) => getComputedStyle(element).clipPath), 'inset(50%)');
+      await verify([third, first, second]);
+      await page.reload();
+      await rows.nth(count - 1).waitFor();
+      await verify([third, first, second]);
+
+      await page.setViewportSize(viewport(390));
+      await dragAdminItem(page, rows, 0, 1, 'cancel');
+      await verify([third, first, second]);
+      await dragAdminItem(page, rows, 0, 1, 'touch');
+      await page.getByText(success, { exact: true }).waitFor();
+      await verify([first, third, second]);
+      await page.reload();
+      await rows.nth(count - 1).waitFor();
+      await verify([first, third, second]);
+
+      const moveButton = rows.nth(1).getByRole('button', { name: earlier });
+      await moveButton.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(([selector, id]) => document.querySelector(selector)?.dataset.sortId === id,
+        [cover ? '.admin-photo-item' : '.admin-category-item', third]);
+      await verify([third, first, second]);
+      await page.waitForFunction((id) => {
+        const active = document.activeElement;
+        return active?.matches('button[data-order-control]:enabled:not([aria-disabled="true"]):focus-visible') &&
+          active.closest('[data-sort-id]')?.dataset.sortId === id;
+      }, third);
+
+      if (server) {
+        await page.route(apiPath, (request) => request.fulfill({
+          status: 500, json: { error: { code: 'internal_error' } },
+        }), { times: 1 });
+      } else {
+        await failNextDemoWrite(page, 'abort');
+      }
+      await dragAdminItem(page, rows, 0, 1, 'touch');
+      await page.getByRole('alert').filter({
+        hasText: server ? 'Не удалось выполнить действие.' : 'Не удалось открыть или сохранить демоданные.',
+      }).waitFor();
+      await verify([third, first, second]);
+      await page.reload();
+      await rows.nth(count - 1).waitFor();
+      await verify([third, first, second]);
+    }
+
+    await checkSorting({
+      path: categoriesPath, rows: categories, count: 3, earlier: /Переместить категорию .* выше/,
+      success: 'Порядок категорий сохранён.', apiPath: '**/api/admin/categories/order',
+    });
+    await checkSorting({
+      path: productPath, rows: photos, count: 3, earlier: 'Влево', cover: true,
+      success: 'Порядок фотографий сохранён.', apiPath: '**/api/admin/products/product-01/images/order',
+    });
+
+    const pages = [
+      ['/admin', '.admin-stat', '01-overview'],
+      ['/admin/products', '.admin-product-card', '02-products'],
+      ['/admin/products/new', '.admin-product-form', '03-product-new'],
+      [productPath, '.admin-photo-item img', '04-product-edit'],
+      [categoriesPath, '.admin-category-item', '05-categories'],
+      ['/admin/requests', '.admin-request-card', '06-requests'],
+    ];
+    for (const width of widths) {
+      await page.setViewportSize(viewport(width));
+      let shellPosition;
+      for (const [path, ready, name] of pages) {
+        await page.goto(route(path));
+        await page.locator(ready).first().waitFor();
+        await assertNoHorizontalOverflow(page, `${mode} ${name}, ${width} px`);
+        const main = await page.locator('#admin-content').boundingBox();
+        const currentPosition = [main.x, main.width];
+        shellPosition ??= currentPosition;
+        assert.deepEqual(currentPosition, shellPosition, `Смещение страницы ${name}, ${width} px`);
+        await capture(width, name);
+
+        if (path === productPath) {
+          const sideNav = page.locator('.admin-nav');
+          const sidebarBefore = width >= 1440 ? await sideNav.boundingBox() : null;
+          await assertImagesLoaded(page, '.admin-photo-item img');
+          const savePanel = page.locator('.admin-save-panel');
+          const panelBox = await savePanel.boundingBox();
+          const save = await savePanel.getByRole('button', { name: 'Сохранить товар' }).boundingBox();
+          const cancel = await savePanel.getByRole('link', { name: 'Отмена' }).boundingBox();
+          const remove = await savePanel.getByRole('button', { name: 'Удалить товар' }).boundingBox();
+          assert.equal(save.y, cancel.y);
+          assert.equal(cancel.y, remove.y);
+          assert.ok(remove.x + remove.width <= panelBox.x + panelBox.width);
+          assert.ok(panelBox.x + panelBox.width <= main.x + main.width);
+          const gallery = page.locator('.admin-photo-grid');
+          const sizes = await gallery.locator('img').evaluateAll((images) =>
+            images.map((image) => [image.clientWidth, image.clientHeight]));
+          assert.ok(sizes.every(([w, h]) => Math.abs(w / h - 4 / 3) < 0.04));
+          assert.ok(sizes.every(([w, h]) => Math.abs(w - sizes[0][0]) <= 1 && Math.abs(h - sizes[0][1]) <= 1));
+          await gallery.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+          assert.equal(Math.round((await page.locator('.admin-header').boundingBox()).y), 0);
+          if (sidebarBefore) assert.equal((await sideNav.boundingBox()).y, sidebarBefore.y);
+          await capture(width, '04b-photos', false);
+        }
+      }
+      await page.locator('.admin-request-card').first().getByRole('link', { name: 'Открыть' }).click();
+      const status = page.locator('select[name=request-status]');
+      await status.waitFor();
+      const statusBox = await status.boundingBox();
+      const buttonBox = await page.getByRole('button', { name: 'Сохранить статус' }).boundingBox();
+      assert.equal(Math.round(statusBox.width), Math.round(buttonBox.width));
+      assert.equal(statusBox.height, buttonBox.height);
+      await assertNoHorizontalOverflow(page, `карточка заявки, ${width} px`);
+      await capture(width, '07-request-detail');
+
+      if (width <= 768) {
+        const toggle = page.getByRole('button', { name: 'Разделы администрирования' });
+        await toggle.click();
+        const navigation = page.getByRole('navigation', { name: 'Разделы администрирования' });
+        await capture(width, '08-navigation', false);
+        await navigation.getByRole('link', { name: 'Обзор' }).press('Enter');
+        const overview = page.getByRole('heading', { name: 'Панель управления', exact: true });
+        await overview.waitFor();
+        assert.ok(await overview.evaluate((element) => document.activeElement === element));
+        await toggle.press('Enter');
+        await navigation.getByRole('link', { name: 'Обзор' }).press('Enter');
+        assert.ok(await toggle.evaluate((element) => document.activeElement === element));
+        assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+      }
+    }
+    if (!server) assertNoApiRequests(requests, { catalogImages: true });
+  });
+}
 
 test('мобильный smoke: серверный режим 390 × 844', { timeout: 60000 }, async (t) => {
   const server = await startServer(t);

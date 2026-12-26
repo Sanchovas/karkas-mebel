@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="256" viewBox="0 0 160 256">
+  <defs>
+    <filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency=".14 .012" numOctaves="3" seed="17" stitchTiles="stitch"/>
+      <feColorMatrix type="matrix" values="0 0 0 0 .30  0 0 0 0 .17  0 0 0 0 .08  .65 0 0 0 -.16"/>
+    </filter>
+  </defs>
+  <path fill="#c69a6d" d="M0 0h160v256H0z"/>
+  <path filter="url(#grain)" d="M0 0h160v256H0z"/>
+</svg>

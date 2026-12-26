@@ -1,4 +1,4 @@
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { useEstimateDraft, useProjectFlow } from '../data/project-flow';
 import { defaultConfiguration, facades, interiors } from '../domain/estimate';
 import { formatRubles } from '../domain/format';
@@ -9,6 +9,7 @@ import Icon from './Icon';
 export default function Configurator({ calculatorTo = '/calculator' }) {
   const { configuration, setConfiguration, view, setView } = useProjectFlow();
   const [, updateEstimate] = useEstimateDraft();
+  const requestTopic = useLocation().state?.requestTopic;
   const { type, facade, interior } = configuration;
   const material = facades[facade];
   const open = type === 'walk' || type === 'media';
@@ -43,11 +44,15 @@ export default function Configurator({ calculatorTo = '/calculator' }) {
       </figure>
 
       <div className="tool-controls">
+        <div className="configurator-settings">
+          <h3>Настройки</h3>
+          <button type="button" className="tool-link" onClick={reset}>Сбросить</button>
+        </div>
         <FurnitureTypeChoices compact value={type} onChange={(value) => update('type', value)} />
         <FacadeChoices open={open} value={facade} onChange={(value) => update('facade', value)} />
         <InteriorChoices type={type} value={interior} onChange={(value) => update('interior', value)} />
         <div className="tool-actions">
-          <Link className="button" to={calculatorTo}
+          <Link className="button" to={calculatorTo} state={{ requestTopic }}
             onClick={(event) => {
               if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
                 updateEstimate({ ...configuration, step: 1 });
@@ -55,8 +60,7 @@ export default function Configurator({ calculatorTo = '/calculator' }) {
             }}>
             Рассчитать стоимость <Icon name="arrow" />
           </Link>
-          <button type="button" className="tool-secondary" onClick={reset}>Сбросить</button>
-          <Link className="tool-link" to="/contacts" state={{ configuration }}>Оставить заявку</Link>
+          <Link className="tool-secondary" to="/contacts" state={{ configuration, requestTopic }}>Оставить заявку</Link>
         </div>
       </div>
     </div>

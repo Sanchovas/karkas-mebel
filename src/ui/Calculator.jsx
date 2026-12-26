@@ -1,5 +1,5 @@
 import { useId, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { projectPath, useEstimateDraft } from '../data/project-flow';
 import { additionalOptions, calculateEstimate, depths, dimensionRules, facades, furnitureTypes,
   interiors, validDimension } from '../domain/estimate';
@@ -7,6 +7,7 @@ import { formatRubles } from '../domain/format';
 import DimensionDrawing from './DimensionDrawing';
 import { FacadeChoices, FurnitureTypeChoices, InteriorChoices } from './FurnitureChoices';
 import Icon from './Icon';
+import { scrollPageTo } from './scroll';
 
 const steps = ['Изделие', 'Размеры', 'Материалы', 'Итог'];
 const dimensionKeys = ['width', 'height', 'depth'];
@@ -50,15 +51,15 @@ function DimensionFields({ dimensions, values, onChange, type }) {
   );
 }
 
-function EstimateSummary({ estimate, options }) {
+function EstimateSummary({ estimate, options, headingRef }) {
   return (
     <aside className="estimate-panel" aria-label="Предварительная стоимость">
-      <h3>Предварительная смета</h3>
-      <p className="tool-note">Демонстрационные цены и сроки</p>
+      <h3 ref={headingRef} tabIndex={headingRef ? -1 : undefined}>Предварительная смета</h3>
       <div aria-live="polite" aria-atomic="true">
         {estimate ? (
           <>
             <p className="estimate-total">от {formatRubles(estimate.total)}</p>
+            <p className="tool-note estimate-disclaimer">Демонстрационные цены и сроки</p>
             <dl className="estimate-lines">
               {estimate.lines.map(({ code, name, amount }) => (
                 <div key={code}><dt>{name}</dt><dd>{formatRubles(amount)}</dd></div>
@@ -74,7 +75,8 @@ function EstimateSummary({ estimate, options }) {
 }
 
 export default function Calculator({ product }) {
-  const [draft, update] = useEstimateDraft(product);
+  const [draft, update, reset] = useEstimateDraft(product);
+  const requestTopic = useLocation().state?.requestTopic;
   const [error, setError] = useState('');
   const heading = useRef(null);
   const dimensions = readDimensions(draft.dimensions);
@@ -89,6 +91,19 @@ export default function Calculator({ product }) {
   function change(values) {
     update(values);
     setError('');
+  }
+
+  function focusStep(step) {
+    requestAnimationFrame(() => {
+      heading.current?.focus({ preventScroll: step === 3 });
+      if (step === 3 && heading.current) scrollPageTo(document.getElementById('calculate'));
+    });
+  }
+
+  function resetCalculation() {
+    reset();
+    setError('');
+    focusStep(0);
   }
 
   function goTo(target) {
@@ -108,11 +123,20 @@ export default function Calculator({ product }) {
     }
     update({ step: destination });
     setError(message);
-    requestAnimationFrame(() => heading.current?.focus());
+    focusStep(destination);
   }
 
   return (
-    <div className="tool-layout calculator">
+    <div className="tool-layout calculator" data-result={step === 3}>
+      <div className="calculator-navigation">
+        <nav className="calculator-steps" aria-label="Шаги калькулятора">
+          {steps.map((label, index) => (
+            <button type="button" key={label} aria-current={step === index ? 'step' : undefined}
+              onClick={() => goTo(index)}>{label}</button>
+          ))}
+        </nav>
+        <button type="button" className="tool-link calculator-reset" onClick={resetCalculation}>Сбросить расчёт</button>
+      </div>
       <div className="tool-controls calculator-controls">
         {product && (
           <div className="estimate-source">
@@ -124,14 +148,11 @@ export default function Calculator({ product }) {
               : !facade && <p>Выберите тариф материала для своего расчёта.</p>}
           </div>
         )}
-        <nav className="calculator-steps" aria-label="Шаги калькулятора">
-          {steps.map((label, index) => (
-            <button type="button" key={label} aria-current={step === index ? 'step' : undefined}
-              onClick={() => goTo(index)}>{label}</button>
-          ))}
-        </nav>
-        <div className="calculator-fields">
-          <h3 tabIndex={-1} ref={heading}>{['Какое изделие вам нужно?', 'Укажите размеры', 'Выберите комплектацию', 'Проверьте параметры'][step]}</h3>
+        <div className="calculator-fields" data-result={step === 3}>
+          {step === 3 && <EstimateSummary estimate={estimate} options={options} headingRef={heading} />}
+          {step < 3 && (
+            <h3 tabIndex={-1} ref={heading}>{['Какое изделие вам нужно?', 'Укажите размеры', 'Выберите комплектацию'][step]}</h3>
+          )}
           {step === 0 && <FurnitureTypeChoices value={type} onChange={(value) => change({ type: value })} />}
           {step === 1 && (
             <DimensionFields dimensions={dimensions} values={draft.dimensions} type={type}
@@ -156,27 +177,30 @@ export default function Calculator({ product }) {
             </>
           )}
           {step === 3 && estimate && (
-            <dl className="estimate-lines">
-              <div><dt>Изделие</dt><dd>{furnitureTypes[type].name}</dd></div>
-              <div><dt>Размеры</dt><dd>{dimensions.width} × {dimensions.height} × {dimensions.depth} мм</dd></div>
-              <div><dt>Материал</dt><dd>{facades[facade].name}</dd></div>
-              <div><dt>Наполнение</dt><dd>{interiors[interior].name}</dd></div>
-            </dl>
+            <div className="calculator-parameters">
+              <h3>Проверьте параметры</h3>
+              <dl className="estimate-lines">
+                <div><dt>Изделие</dt><dd>{furnitureTypes[type].name}</dd></div>
+                <div><dt>Размеры</dt><dd>{dimensions.width} × {dimensions.height} × {dimensions.depth} мм</dd></div>
+                <div><dt>Материал</dt><dd>{facades[facade].name}</dd></div>
+                <div><dt>Наполнение</dt><dd>{interiors[interior].name}</dd></div>
+              </dl>
+            </div>
           )}
         </div>
         {error && <p className="tool-error" role="alert">{error}</p>}
-        <div className="tool-actions">
+        <div className="tool-actions" data-first-step={step === 0 || undefined}>
           {step > 0 && <button type="button" className="tool-secondary" onClick={() => goTo(step - 1)}>Назад</button>}
           {step < 3 && <button className="button" type="button" onClick={() => goTo(step + 1)}>Далее <Icon name="arrow" /></button>}
           {step === 3 && estimate && (
             <Link className="button" to={projectPath('/contacts', product)}
-              state={{ configuration, calculation: { input, estimate } }}>
+              state={{ configuration, calculation: { input, estimate }, requestTopic }}>
               Оставить заявку <Icon name="arrow" />
             </Link>
           )}
         </div>
       </div>
-      <EstimateSummary estimate={estimate} options={options} />
+      {step < 3 && <EstimateSummary estimate={estimate} options={options} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, HashRouter, Route, Routes, useSearchParams } from 'react-router-dom';
+import { BrowserRouter, HashRouter, Navigate, Route, Routes, useSearchParams } from 'react-router-dom';
 import '@fontsource-variable/manrope';
 import './styles/tokens.css';
 import './styles/base.css';
@@ -72,6 +72,9 @@ function App() {
             <Route index element={<CatalogContent resource={resource} statusClassName="listing-page home-status">
               {(data) => <HomePage {...data} />}
             </CatalogContent>} />
+            {import.meta.env.MODE === 'demo' && ['process', 'contact'].map((section) => (
+              <Route key={section} path={section} element={<Navigate replace to={`/#${section}`} />} />
+            ))}
             <Route path="catalog/:category?" element={<CatalogContent resource={resource}>
               {({ categories }) => <CatalogPage categories={categories} />}
             </CatalogContent>} />

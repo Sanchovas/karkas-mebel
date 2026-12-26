@@ -37,7 +37,7 @@ function CatalogListing({ categories, category }) {
   }
 
   return (
-    <div className="container listing-page">
+    <div className="container listing-page catalog-listing">
       <Breadcrumbs trail={category && [{ to: '/catalog', label: 'Каталог' }]} current={category?.name ?? 'Каталог'} />
       <div className="listing-heading">
         <h1>{title}</h1>

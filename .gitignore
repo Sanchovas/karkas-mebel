@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-server/
 assets/uploads/
+hero-screenshots/
 *.local
 var/
 *.sqlite

@@ -1,4 +1,5 @@
-import heroImage from '../../assets/share-preview.webp';
+import heroDesktop from '../../assets/hero-desktop.webp';
+import heroMobile from '../../assets/hero-mobile.webp';
 import { Link } from 'react-router-dom';
 import { catalogPath } from '../domain/catalog';
 import Calculator from '../ui/Calculator';
@@ -27,20 +28,20 @@ export default function HomePage({ categories, products }) {
   return (
     <>
       <section className="container hero" aria-labelledby="hero-title">
-        <div className="hero-copy">
-          <p className="eyebrow hero-label">Корпусная мебель на заказ</p>
-          <h1 id="hero-title">Мебель по <br />мерке дома</h1>
-          <p className="hero-intro">
-            Встроенные шкафы, гардеробные и системы хранения, спроектированные под ваше пространство.
-          </p>
-          <Link className="button" to="/catalog">Смотреть изделия <Icon name="arrow" /></Link>
-          <p className="hero-note">Демонстрационный сайт мебельной мастерской</p>
+        <div className="hero-scene">
+          <picture className="hero-picture">
+            <source media="(max-width: 45rem)" srcSet={heroMobile} width="720" height="734" />
+            <img className="hero-image" src={heroDesktop} alt="" width="1320" height="629" fetchPriority="high" />
+          </picture>
+          <div className="hero-copy">
+            <p className="eyebrow hero-label">Корпусная мебель на заказ</p>
+            <h1 id="hero-title">Мебель по <br />мерке дома</h1>
+            <p className="hero-intro">
+              Встроенные шкафы, гардеробные и системы хранения, спроектированные под ваше пространство.
+            </p>
+            <Link className="button button-light" to="/catalog">Смотреть изделия <Icon name="arrow" /></Link>
+          </div>
         </div>
-        <figure className="hero-figure">
-          <img src={heroImage} alt="Шкаф с рифлёными деревянными фасадами во всю стену спальни"
-            width="900" height="600" fetchPriority="high" />
-          <figcaption><span>Встроенный шкаф в спальню</span><span>Пример комплектации</span></figcaption>
-        </figure>
       </section>
 
       <section className="container category-section" aria-labelledby="categories">
@@ -113,7 +114,7 @@ export default function HomePage({ categories, products }) {
           </div>
           <div className="contact-actions">
             <Link className="button button-light" to="/contacts">Оставить заявку <Icon name="arrow" /></Link>
-            <a href="https://t.me/Moryganov" target="_blank" rel="noopener noreferrer">
+            <a className="button button-outline-light" href="https://t.me/Moryganov" target="_blank" rel="noopener noreferrer">
               Написать разработчику <Icon name="external" />
             </a>
           </div>

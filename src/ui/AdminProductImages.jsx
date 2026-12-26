@@ -6,6 +6,8 @@ import { useUnsavedChanges } from '../data/unsaved-changes';
 import { adminLimits, validateImageAltFields } from '../domain/admin-catalog';
 import { prepareImageFile, validateImageSourceFile } from '../domain/admin-images';
 import { useDemoGeneration } from './DemoWriteScope';
+import Icon from './Icon';
+import useAdminReorder from './useAdminReorder';
 
 const acceptValue = 'image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp';
 
@@ -25,6 +27,7 @@ export default function AdminProductImages({
 }) {
   const generation = useDemoGeneration();
   const [status, setStatus] = useState('');
+  const [orderMessage, setOrderMessage] = useState('');
   const [actionError, setActionError] = useState('');
   const [uploadErrors, setUploadErrors] = useState([]);
   const altDraftKey = `product-images:${productId}`;
@@ -46,6 +49,10 @@ export default function AdminProductImages({
   const busyRef = useRef(false);
   const mountedRef = useRef(true);
   const previewUrlsRef = useRef(new Set());
+  const reorder = useAdminReorder((from, to) => moveImage(
+    images.findIndex((image) => image.id === from),
+    images.findIndex((image) => image.id === to),
+  ), pending !== '');
 
   const dirtyAltDrafts = {};
   for (const [id, value] of Object.entries(altDrafts)) {
@@ -103,6 +110,7 @@ export default function AdminProductImages({
   function resetFeedback() {
     if (!mountedRef.current) return;
     setStatus('');
+    setOrderMessage('');
     setActionError('');
     setUploadErrors([]);
   }
@@ -230,14 +238,15 @@ export default function AdminProductImages({
     }
   }
 
-  async function applyOrder(nextImages, successMessage) {
+  async function applyOrder(nextImages, successMessage, button) {
     if (readOnly || !acquire('reorder')) return;
+    reorder.rememberFocus(button);
     resetFeedback();
     try {
       const ordered = await admin.reorderImages(productId, nextImages.map((item) => item.id), { generation });
       if (!mountedRef.current) return;
       onImagesChange(ordered);
-      setStatus(successMessage);
+      setOrderMessage(successMessage);
     } catch (error) {
       if (mountedRef.current) {
         setActionError(adminErrorMessage(
@@ -249,18 +258,18 @@ export default function AdminProductImages({
     }
   }
 
-  function moveImage(index, delta) {
-    const target = index + delta;
-    if (target < 0 || target >= images.length) return;
+  function moveImage(index, target, button) {
+    if (index < 0 || target < 0 || target >= images.length || index === target) return;
     const next = [...images];
-    [next[index], next[target]] = [next[target], next[index]];
-    applyOrder(next, 'Порядок фотографий сохранён.');
+    const [image] = next.splice(index, 1);
+    next.splice(target, 0, image);
+    applyOrder(next, 'Порядок фотографий сохранён.', button);
   }
 
-  function makeCover(image, index) {
+  function makeCover(image, index, button) {
     if (index === 0) return;
     const next = [image, ...images.filter((item) => item.id !== image.id)];
-    applyOrder(next, 'Фотография выбрана обложкой.');
+    applyOrder(next, 'Фотография выбрана обложкой.', button);
   }
 
   async function deleteImage(image, index) {
@@ -304,7 +313,7 @@ export default function AdminProductImages({
         {images.length > 0 ? (
           <ul className="admin-photo-grid" aria-label="Фотографии товара">
             {images.map((image, index) => (
-              <li key={image.id} className="admin-photo-item">
+              <li key={image.id} className={index === 0 ? 'admin-photo-item admin-photo-cover' : 'admin-photo-item'}>
                 <figure>
                   <img src={image.src} alt={image.alt} width={image.width} height={image.height} />
                   <figcaption>
@@ -339,7 +348,7 @@ export default function AdminProductImages({
       <p className="admin-hint">
         Выберите фотографии в формате JPEG, PNG или WebP до 20 МБ. Перед загрузкой они
         уменьшаются до 2000 px по длинной стороне и преобразуются в WebP (до 5 МБ).
-        Первая фотография становится обложкой.
+        Меняйте порядок перетаскиванием за ручку или стрелками. Первое фото — обложка.
       </p>
 
       <div className="admin-photo-upload">
@@ -372,6 +381,7 @@ export default function AdminProductImages({
         </p>
       )}
       {!uploading && status && <p className="admin-success" role="status">{status}</p>}
+      <p className="visually-hidden" role="status">{orderMessage}</p>
       {actionError && <p className="tool-error admin-form-error" role="alert">{actionError}</p>}
       {uploadErrors.length > 0 && (
         <div className="tool-error admin-form-error admin-upload-errors" role="alert">
@@ -391,11 +401,17 @@ export default function AdminProductImages({
           {images.map((image, index) => {
             const draft = Object.hasOwn(altDrafts, image.id) ? altDrafts[image.id] : image.alt;
             const savingAlt = pending === 'alt' && pendingImageId === image.id;
-            const deleting = pending === 'delete' && pendingImageId === image.id;
             return (
-              <li key={image.id} className="admin-photo-item">
+              <li key={image.id} {...reorder.item(image.id)}
+                className={index === 0 ? 'admin-photo-item admin-photo-cover' : 'admin-photo-item'}>
                 <figure>
                   <img src={image.src} alt={image.alt} width={image.width} height={image.height} />
+                  {images.length > 1 && (
+                    <span className="admin-drag-handle admin-icon-button" aria-hidden="true"
+                      data-disabled={busy} title="Перетащить фотографию" {...reorder.handle(image.id, busy)}>
+                      <Icon name="grip" />
+                    </span>
+                  )}
                   <figcaption>
                     {index === 0 && <span className="admin-cover-badge">Обложка</span>}
                     <span className="admin-photo-number">Фотография {index + 1}</span>
@@ -442,40 +458,38 @@ export default function AdminProductImages({
                     {savingAlt ? 'Сохраняем…' : 'Сохранить подпись'}
                   </button>
                 </div>
+                <button type="button" className="tool-secondary admin-small"
+                  disabled={index === 0} aria-disabled={busy || undefined}
+                  onClick={(event) => makeCover(image, index, event.currentTarget)}>
+                  Сделать обложкой
+                </button>
                 <div className="admin-photo-actions">
-                  {index > 0 && (
-                    <button
-                      type="button"
-                      className="tool-secondary admin-small"
-                      disabled={busy}
-                      onClick={() => makeCover(image, index)}
-                    >
-                      Сделать обложкой
-                    </button>
-                  )}
                   <button
                     type="button"
-                    className="tool-secondary admin-small"
-                    disabled={busy || index === 0}
-                    onClick={() => moveImage(index, -1)}
+                    className="tool-secondary admin-icon-button"
+                    data-order-control disabled={index === 0} aria-disabled={busy || undefined}
+                    aria-label="Влево" title="Переместить влево"
+                    onClick={(event) => moveImage(index, index - 1, event.currentTarget)}
                   >
-                    Раньше
+                    <Icon name="left" />
                   </button>
                   <button
                     type="button"
-                    className="tool-secondary admin-small"
-                    disabled={busy || index === images.length - 1}
-                    onClick={() => moveImage(index, 1)}
+                    className="tool-secondary admin-icon-button"
+                    data-order-control disabled={index === images.length - 1} aria-disabled={busy || undefined}
+                    aria-label="Вправо" title="Переместить вправо"
+                    onClick={(event) => moveImage(index, index + 1, event.currentTarget)}
                   >
-                    Позже
+                    <Icon name="arrow" />
                   </button>
                   <button
                     type="button"
-                    className="tool-secondary admin-small admin-danger"
+                    className="tool-secondary admin-icon-button admin-danger"
                     disabled={busy}
+                    aria-label="Удалить" title="Удалить фотографию"
                     onClick={() => deleteImage(image, index)}
                   >
-                    {deleting ? 'Удаляем…' : 'Удалить'}
+                    <Icon name="trash" />
                   </button>
                 </div>
               </li>

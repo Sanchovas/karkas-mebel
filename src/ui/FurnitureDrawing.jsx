@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import oakGrain from '../../assets/oak-grain.svg';
 import { facades, furnitureTypes, interiors } from '../domain/estimate';
 
 function Drawers({ x, y, width }) {
@@ -38,51 +39,55 @@ export default function FurnitureDrawing({ configuration, view }) {
         {media ? interiors[interior].media : interiors[interior].detail}.
       </title>
       <defs>
-        <pattern id={`${id}-finish`} width="31" height="65" patternUnits="userSpaceOnUse">
+        <pattern id={`${id}-finish`} width={facade === 'oak' ? 160 : 31} height={facade === 'oak' ? 256 : 65}
+          patternUnits="userSpaceOnUse">
           <rect width="31" height="65" fill={material.color} />
-          {facade === 'oak' && <path d="M4 -2q9 24 4 42t2 27M17 -2q-6 32 2 69M26 -2q-3 23 0 40t-1 27" fill="none" stroke="#734725" opacity=".42" />}
+          {facade === 'oak' && <image href={oakGrain} width="160" height="256" />}
           {facade === 'enamel' && <path d="M1 0v65m6-65v65m6-65v65m6-65v65m6-65v65" stroke="#9e8c76" opacity=".45" />}
         </pattern>
       </defs>
       <path d={`M${left - 17} 267H${right + 21}`} stroke="#b8aa96" />
-      {type === 'built' && <path d={`M${left - 8} 265V${top - 9}H${right + 8}V265`} fill="none" stroke="#9e8d75" strokeDasharray="4 4" />}
       {type === 'cabinet' && <path d={`M${left + 14} ${bottom - 2}v12m${right - left - 28}-12v12`} stroke="#6b5b4b" strokeWidth="6" />}
       <path d={`M${left} ${top}l10-7h${right - left}v${bottom - top}l-10 7Z`} fill="#897360" />
       <rect x={left} y={top} width={right - left} height={bottom - top} rx="2" fill={finish} stroke="#76634f" />
-      <rect x={left + 8} y={top + 8} width={right - left - 16} height={bottom - top - 16} fill="#b9a489" stroke="#76634f" />
-      <path d={`M${middle} ${top + 8}V${bottom - 8}`} stroke="#76634f" strokeWidth="5" />
-      {open && <path d={`M${middle} ${top + 57}H${right - 8}m0 43H${middle}`} stroke="#e9d8bd" strokeWidth="5" />}
-      {media ? (
-        <g>
-          <path d={`M${left + 8} ${level - 5}H${middle}`} stroke="#e9d8bd" strokeWidth="5" />
-          <rect x={left + 27} y={top + 27} width={middle - left - 46} height="86" rx="3" fill="#3c4842" stroke="#e2d4bd" strokeWidth="3" />
-          <path d={`M${(left + middle) / 2} ${top + 113}v11m-16 0h32`} stroke="#3c4842" strokeWidth="3" />
-        </g>
-      ) : (
-        <g>
-          <path d={`M${hangingLeft + 8} ${top + 35}H${hangingRight - 8}`} stroke="#e9d8bd" strokeWidth="5" />
-          <path d={`M${hangingLeft + 16} ${top + 62}H${hangingRight - 16}`} stroke="#f3e8d4" strokeWidth="4" />
-          {[0.25, 0.5, 0.75].map((position) => (
-            <path key={position} transform={`translate(${hangingLeft + hangingWidth * position} ${top + 63})`}
-              d="M-3 5a3 3 0 1 1 5 2q-2 2-2 5v3l12 8h-24l12-8" fill="none" stroke="#fcf1da" strokeWidth="1.5" />
-          ))}
-          {!basic && <path d={`M${hangingLeft + 16} ${level - 28}H${hangingRight - 16}v13H${hangingLeft + 16}Zm10 4v5m8-5v5m8-5v5m8-5v5`}
-            stroke="#705a45" fill="#e1cfb1" strokeWidth="1.5" />}
-          {premium && <path d={`M${hangingLeft + 18} ${top + 43}l12 19M${hangingRight - 19} ${top + 43}l-12 19`} stroke="#5f5143" strokeWidth="4" />}
+      {!front && (
+        <g className="drawing-interior">
+          <rect x={left + 8} y={top + 8} width={right - left - 16} height={bottom - top - 16} fill="#b9a489" stroke="#76634f" />
+          <path d={`M${middle} ${top + 8}V${bottom - 8}`} stroke="#76634f" strokeWidth="5" />
+          {open && <path d={`M${middle} ${top + 57}H${right - 8}m0 43H${middle}`} stroke="#e9d8bd" strokeWidth="5" />}
+          {media ? (
+            <g>
+              <path d={`M${left + 8} ${level - 5}H${middle}`} stroke="#e9d8bd" strokeWidth="5" />
+              <rect x={left + 27} y={top + 27} width={middle - left - 46} height="86" rx="3" fill="#3c4842" stroke="#e2d4bd" strokeWidth="3" />
+              <path d={`M${(left + middle) / 2} ${top + 113}v11m-16 0h32`} stroke="#3c4842" strokeWidth="3" />
+            </g>
+          ) : (
+            <g>
+              <path d={`M${hangingLeft + 8} ${top + 35}H${hangingRight - 8}`} stroke="#e9d8bd" strokeWidth="5" />
+              <path d={`M${hangingLeft + 16} ${top + 62}H${hangingRight - 16}`} stroke="#f3e8d4" strokeWidth="4" />
+              {[0.25, 0.5, 0.75].map((position) => (
+                <path key={position} transform={`translate(${hangingLeft + hangingWidth * position} ${top + 63})`}
+                  d="M-3 5a3 3 0 1 1 5 2q-2 2-2 5v3l12 8h-24l12-8" fill="none" stroke="#fcf1da" strokeWidth="1.5" />
+              ))}
+              {!basic && <path d={`M${hangingLeft + 16} ${level - 28}H${hangingRight - 16}v13H${hangingLeft + 16}Zm10 4v5m8-5v5m8-5v5m8-5v5`}
+                stroke="#705a45" fill="#e1cfb1" strokeWidth="1.5" />}
+              {premium && <path d={`M${hangingLeft + 18} ${top + 43}l12 19M${hangingRight - 19} ${top + 43}l-12 19`} stroke="#5f5143" strokeWidth="4" />}
+            </g>
+          )}
+          {basic
+            ? <path d={`M${middle} ${level}H${right - 8}m0 26H${middle}`} stroke="#e9d8bd" strokeWidth="5" />
+            : <Drawers x={middle + 4} y={level} width={right - middle - 12} />}
+          {premium && <path d={`M${left + 12} ${top + 14}H${middle - 3}m8 0h${right - middle - 17}`}
+            stroke="#fff1bc" strokeWidth="5" />}
+          {media && <rect x={left + 8} y={level} width={middle - left - 11} height="51" fill={finish} stroke="#76634f" />}
         </g>
       )}
-      {basic
-        ? <path d={`M${middle} ${level}H${right - 8}m0 26H${middle}`} stroke="#e9d8bd" strokeWidth="5" />
-        : <Drawers x={middle + 4} y={level} width={right - middle - 12} />}
-      {premium && <path d={`M${left + 12} ${top + 14}H${middle - 3}m8 0h${right - middle - 17}`}
-        stroke="#fff1bc" strokeWidth="5" />}
-      {media && <rect x={left + 8} y={level} width={middle - left - 11} height="51" fill={finish} stroke="#76634f" />}
       {!open && (
         <g>
-          {[left + 8, middle + 2].map((x, index) => {
+          {(front ? [left + 8, middle + 2] : [left + 8]).map((x, index) => {
             const width = (index === 0 ? middle - 2 : right - 8) - x;
             return (
-              <g className="drawing-door" data-visible={index === 0 || front} key={x}>
+              <g className="drawing-door" key={x}>
                 <rect x={x} y={top + 8} width={width} height={bottom - top - 16} fill={finish}
                   stroke={facade === 'glass' ? '#303832' : '#73624f'} strokeWidth={facade === 'glass' ? 4 : 1} />
                 {facade === 'glass' && <path d={`M${x + 5} ${top + 73}l${width - 10}-57v16l-${width - 10} 57Z`} fill="#d2dfd5" opacity=".22" />}

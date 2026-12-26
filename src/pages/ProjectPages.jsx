@@ -6,12 +6,12 @@ import Configurator from '../ui/Configurator';
 import DemoWriteScope from '../ui/DemoWriteScope';
 import RequestForm from '../ui/RequestForm';
 
-function ProjectPage({ title, intro, children }) {
+function ProjectPage({ title, titleId, intro, children }) {
   return (
     <div className="container listing-page">
       <Breadcrumbs current={title} />
       <div className="listing-heading">
-        <h1>{title}</h1>
+        <h1 id={titleId}>{title}</h1>
         <p>{intro}</p>
       </div>
       {children}
@@ -29,7 +29,7 @@ export function ConfiguratorPage() {
 
 export function CalculatorPage({ product }) {
   return (
-    <ProjectPage title="Калькулятор стоимости" intro="Подберите размеры и комплектацию, чтобы получить предварительную демо-смету.">
+    <ProjectPage title="Калькулятор стоимости" titleId="calculate" intro="Подберите размеры и комплектацию, чтобы получить предварительную демо-смету.">
       <Calculator key={product?.id ?? 'custom'} product={product} />
     </ProjectPage>
   );
@@ -37,12 +37,15 @@ export function CalculatorPage({ product }) {
 
 export function ContactsPage({ product }) {
   const { key, state } = useLocation();
-  const context = { ...state, product: productSnapshot(product) };
+  const context = { product: productSnapshot(product) };
+  if (state?.configuration) context.configuration = state.configuration;
+  if (state?.calculation) context.calculation = state.calculation;
   return (
-    <ProjectPage title="Заявка на мебель" intro="Передайте выбранное изделие, комплектацию или смету в тестовую форму.">
+    <div className="container listing-page contact-page">
+      <Breadcrumbs current="Заявка" />
       <DemoWriteScope key={key}>
-        <RequestForm context={context} />
+        <RequestForm context={context} product={product} requestTopic={state?.requestTopic} />
       </DemoWriteScope>
-    </ProjectPage>
+    </div>
   );
 }

@@ -7,7 +7,7 @@ function initialDraft(product) {
   return {
     ...defaultConfiguration,
     dimensions: product ? { ...product.dimensions } : defaultDimensions,
-    ...(product && { type: product.estimatePreset?.type ?? '', facade: product.estimatePreset?.facade ?? '', interior: '' }),
+    ...(product && { type: product.estimatePreset?.type ?? '', facade: product.estimatePreset?.facade ?? '' }),
     options: [],
     step: 0,
   };
@@ -39,7 +39,11 @@ export function useProjectFlow() {
 
 export function useEstimateDraft(product) {
   const { drafts, updateDraft } = useProjectFlow();
-  return [drafts[product?.id ?? 'custom'] ?? initialDraft(product), (update) => updateDraft(product, update)];
+  return [
+    drafts[product?.id ?? 'custom'] ?? initialDraft(product),
+    (update) => updateDraft(product, update),
+    () => updateDraft(product, initialDraft(product)),
+  ];
 }
 
 export function projectPath(path, product) {

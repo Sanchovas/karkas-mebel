@@ -46,6 +46,11 @@
   --field-border: 1px solid var(--color-field-line);
   --focus-ring: 2px solid var(--color-focus);
   --shadow-menu: 0 0.875rem 1.5rem rgb(27 38 31 / 8%);
-  --duration-fast: 160ms;
+  --motion-hover: 150ms;
+  --motion-press: 100ms;
+  --motion-favorite: 180ms;
+  --motion-disclosure: 220ms;
+  --motion-gallery: 250ms;
+  --motion-scroll: 450ms;
   --ease-standard: cubic-bezier(0.2, 0.65, 0.3, 1);
 }

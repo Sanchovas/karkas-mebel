@@ -54,6 +54,36 @@ svg {
 
 [id] { scroll-margin-block-start: var(--space-6); }
 
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.button,
+.tool-secondary,
+.tool-link,
+.menu-toggle,
+.header-favorites,
+.category-link,
+.tool-choice,
+.scene-views button,
+.calculator-steps button,
+.admin-nav-link {
+  transition: background-color var(--motion-hover) var(--ease-standard),
+    filter var(--motion-press) var(--ease-standard);
+}
+
+:is(.button, .tool-secondary, .tool-link, .menu-toggle, .header-favorites, .favorite-button,
+  .category-link, .tool-choice, .scene-views button, .calculator-steps button, .admin-nav-link):not(:disabled):not([aria-disabled="true"]):active {
+  filter: brightness(0.92);
+}
+
+details[open]::details-content { animation: disclosure-reveal var(--motion-disclosure) var(--ease-standard); }
+@keyframes disclosure-reveal { from { opacity: 0.6; } }
+
 .container {
   inline-size: min(var(--container), calc(100% - 2 * var(--gutter)));
   margin-inline: auto;
@@ -71,5 +101,12 @@ svg {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :root { --duration-fast: 0ms; }
+  :root {
+    --motion-hover: 0ms;
+    --motion-press: 0ms;
+    --motion-favorite: 0ms;
+    --motion-disclosure: 0ms;
+    --motion-gallery: 0ms;
+    --motion-scroll: 0ms;
+  }
 }

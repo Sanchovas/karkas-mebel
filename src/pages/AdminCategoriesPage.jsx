@@ -7,6 +7,8 @@ import { useUnsavedChanges } from '../data/unsaved-changes';
 import { validateCategoryFields } from '../domain/admin-catalog';
 import DataStatus from '../ui/DataStatus';
 import { useDemoGeneration } from '../ui/DemoWriteScope';
+import Icon from '../ui/Icon';
+import useAdminReorder from '../ui/useAdminReorder';
 
 const loadCategories = () => admin.listCategories();
 const createDraftKey = 'categories:new';
@@ -60,12 +62,16 @@ export default function AdminCategoriesPage() {
   const editFormRef = useRef(null);
   const editAdvancedRef = useRef(null);
   const [statusMessage, setStatusMessage] = useState('');
+  const [orderMessage, setOrderMessage] = useState('');
   const [actionError, setActionError] = useState('');
 
   const busy = pendingAction !== null;
   const createPending = pendingAction?.type === 'create';
   const editPending = pendingAction?.type === 'edit';
-  const deletePending = pendingAction?.type === 'delete' ? pendingAction.id : null;
+  const reorder = useAdminReorder((from, to) => moveCategory(
+    list.findIndex((item) => item.id === from),
+    list.findIndex((item) => item.id === to),
+  ), busy);
   const editingItem = editingId && list ? list.find((item) => item.id === editingId) ?? null : null;
   const editDirty = Boolean(editingItem)
     && (editName !== editingItem.name || editSlug !== editingItem.slug);
@@ -248,18 +254,20 @@ export default function AdminCategoriesPage() {
     }
   }
 
-  async function moveCategory(index, delta) {
-    const target = index + delta;
-    if (!list || target < 0 || target >= list.length || busyRef.current) return;
+  async function moveCategory(index, target, button) {
+    if (!list || index < 0 || target < 0 || target >= list.length || index === target || busyRef.current) return;
     const ids = list.map((item) => item.id);
-    [ids[index], ids[target]] = [ids[target], ids[index]];
+    const [id] = ids.splice(index, 1);
+    ids.splice(target, 0, id);
     if (!beginAction({ type: 'reorder' })) return;
+    reorder.rememberFocus(button);
     setActionError('');
     setStatusMessage('');
+    setOrderMessage('');
     try {
       const ordered = await admin.reorderCategories(ids, { generation });
       setItems(ordered);
-      setStatusMessage('Порядок категорий сохранён.');
+      setOrderMessage('Порядок категорий сохранён.');
     } catch (error) {
       setActionError(categoryError(error, 'Не удалось изменить порядок категорий. Повторите попытку.'));
       await rereadAfterConflict(error);
@@ -293,7 +301,7 @@ export default function AdminCategoriesPage() {
           <p className="eyebrow">Каталог</p>
           <h1 tabIndex={-1}>Категории</h1>
           <p className="admin-lead">
-            Категории показываются в каталоге в заданном порядке.
+            Меняйте порядок категорий в каталоге перетаскиванием за ручку или стрелками.
           </p>
         </div>
       </div>
@@ -360,6 +368,7 @@ export default function AdminCategoriesPage() {
       )}
 
       {statusMessage && <p className="admin-success" role="status">{statusMessage}</p>}
+      <p className="visually-hidden" role="status">{orderMessage}</p>
       {actionError && <p className="tool-error admin-form-error" role="alert">{actionError}</p>}
 
       {!list ? (
@@ -369,7 +378,7 @@ export default function AdminCategoriesPage() {
       ) : (
         <ul className="admin-category-list">
           {list.map((item, index) => (
-            <li key={item.id} className="admin-category-item">
+            <li key={item.id} className="admin-category-item" {...reorder.item(item.id)}>
               {editingId === item.id ? (
                 <form ref={editFormRef} className="admin-category-edit" noValidate aria-busy={editPending}
                   onSubmit={(event) => saveEdit(event, item.id)}>
@@ -434,29 +443,36 @@ export default function AdminCategoriesPage() {
                     </p>
                   </div>
                   {!admin.readOnly && (
-                    <div className="admin-row-actions">
-                      <button type="button" className="tool-secondary admin-small"
-                        disabled={index === 0 || busy}
+                    <div className="admin-category-actions">
+                      <span className="admin-drag-handle admin-icon-button" aria-hidden="true"
+                        data-disabled={busy || list.length < 2}
+                        title="Перетащить категорию" {...reorder.handle(item.id, busy || list.length < 2)}>
+                        <Icon name="grip" />
+                      </span>
+                      <button type="button" className="tool-secondary admin-icon-button" data-order-control
+                        disabled={index === 0} aria-disabled={busy || undefined}
                         aria-label={`Переместить категорию «${item.name}» выше`}
-                        onClick={() => moveCategory(index, -1)}>
-                        Выше
+                        title="Переместить выше"
+                        onClick={(event) => moveCategory(index, index - 1, event.currentTarget)}>
+                        <Icon name="up" />
                       </button>
-                      <button type="button" className="tool-secondary admin-small"
-                        disabled={index === list.length - 1 || busy}
+                      <button type="button" className="tool-secondary admin-icon-button" data-order-control
+                        disabled={index === list.length - 1} aria-disabled={busy || undefined}
                         aria-label={`Переместить категорию «${item.name}» ниже`}
-                        onClick={() => moveCategory(index, 1)}>
-                        Ниже
+                        title="Переместить ниже"
+                        onClick={(event) => moveCategory(index, index + 1, event.currentTarget)}>
+                        <Icon name="down" />
                       </button>
-                      <button type="button" className="tool-secondary admin-small"
-                        disabled={busy}
+                      <button type="button" className="tool-secondary admin-icon-button"
+                        disabled={busy} aria-label="Переименовать" title="Переименовать"
                         onClick={() => startEdit(item)}>
-                        Переименовать
+                        <Icon name="edit" />
                       </button>
-                      <button type="button" className="tool-secondary admin-small admin-danger"
-                        disabled={item.productCount > 0 || busy || deletePending === item.id}
-                        title={item.productCount > 0 ? 'В категории есть товары' : undefined}
+                      <button type="button" className="tool-secondary admin-icon-button admin-danger"
+                        disabled={item.productCount > 0 || busy} aria-label="Удалить"
+                        title={item.productCount > 0 ? 'В категории есть товары' : 'Удалить категорию'}
                         onClick={() => deleteCategory(item)}>
-                        {deletePending === item.id ? 'Удаляем…' : 'Удалить'}
+                        <Icon name="trash" />
                       </button>
                     </div>
                   )}
