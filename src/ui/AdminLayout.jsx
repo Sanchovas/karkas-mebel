@@ -21,6 +21,15 @@ function Brand() {
   );
 }
 
+function revealNavLink(event) {
+  const nav = event.currentTarget;
+  if (nav.scrollWidth <= nav.clientWidth) return;
+  const bounds = nav.getBoundingClientRect();
+  const link = event.target.getBoundingClientRect();
+  if (link.left < bounds.left) nav.scrollLeft += link.left - bounds.left;
+  else if (link.right > bounds.right) nav.scrollLeft += link.right - bounds.right;
+}
+
 function AdminLayoutContent() {
   const { pathname, search, hash } = useLocation();
   const { status, demo, admin, logout } = useAuth();
@@ -112,7 +121,7 @@ function AdminLayoutContent() {
       ) : (
         <div className="container admin-layout">
           {status === 'authenticated' && (
-            <nav className="admin-nav" aria-label="Разделы администрирования">
+            <nav className="admin-nav" aria-label="Разделы администрирования" onFocus={revealNavLink}>
               {navigation.map((item) => (
                 <NavLink key={item.to} to={item.to} end={item.end} className="admin-nav-link">
                   {item.label}

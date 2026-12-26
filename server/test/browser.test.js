@@ -3492,6 +3492,57 @@ async function mobileSmoke(t, { mode, baseUrl, route, favoriteButtonName }) {
   assertNoExternalRequests(requests, new URL(baseUrl).origin);
 }
 
+test('статика: мобильная навигация админки показывает ссылку с клавиатурным фокусом', { timeout: 60000 }, async (t) => {
+  const stat = await startStaticServer(t);
+  const { page } = await newPage(t, { viewport: { width: 320, height: 740 }, isMobile: true });
+  await page.goto(stat.route('/admin'));
+  const nav = page.getByRole('navigation', { name: 'Разделы администрирования' });
+  await nav.getByRole('link', { name: 'Обзор' }).focus();
+  for (const key of ['Tab', 'Tab', 'Tab', 'Shift+Tab', 'Shift+Tab', 'Shift+Tab']) {
+    await page.keyboard.press(key);
+    assert.equal(await nav.evaluate((element) => {
+      const link = element.querySelector('a:focus-visible');
+      if (!link) return false;
+      const bounds = element.getBoundingClientRect();
+      const visible = link.getBoundingClientRect();
+      return visible.left >= bounds.left - 1 && visible.right <= bounds.right + 1;
+    }), true);
+  }
+});
+
+test('статика: панель действий не перекрывает клавиатурный фокус в форме товара', { timeout: 60000 }, async (t) => {
+  const stat = await startStaticServer(t);
+  for (const viewport of [{ width: 320, height: 740 }, { width: 390, height: 664 }, { width: 768, height: 650 }]) {
+    await t.test(`${viewport.width} × ${viewport.height}`, async (sizeTest) => {
+      const { page } = await newPage(sizeTest, { viewport, isMobile: true });
+      await page.goto(stat.route('/admin/products/new'));
+      const form = page.locator('.admin-product-form');
+      await form.getByRole('button', { name: 'Создать товар' }).waitFor();
+
+      const fields = ['product-name', 'product-category', 'product-description', 'product-price',
+        'product-width', 'product-height', 'product-depth', 'product-height'];
+      for (const [index, name] of fields.entries()) {
+        const key = index === fields.length - 1 ? 'Shift+Tab' : 'Tab';
+        const field = form.locator(`[name=${name}]`);
+        for (let step = 0; step < 12; step += 1) {
+          await page.keyboard.press(key);
+          if (await field.evaluate((element) => element === document.activeElement)) break;
+        }
+        assert.deepEqual(await field.evaluate(async (element) => {
+          await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+          const field = element.getBoundingClientRect();
+          const panel = element.form.querySelector('.admin-save-panel').getBoundingClientRect();
+          return {
+            focused: element === document.activeElement && element.matches(':focus-visible'),
+            visible: field.top >= 0 && field.bottom <= window.innerHeight,
+            overlapsPanel: field.bottom > panel.top && field.top < panel.bottom,
+          };
+        }), { focused: true, visible: true, overlapsPanel: false }, name);
+      }
+    });
+  }
+});
+
 test('мобильный smoke: серверный режим 390 × 844', { timeout: 60000 }, async (t) => {
   const server = await startServer(t);
   await mobileSmoke(t, {

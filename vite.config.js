@@ -3,8 +3,29 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { defaultPort } from './server/config.js';
 
+function absoluteOpenGraphImage(origin) {
+  return {
+    name: 'absolute-open-graph-image',
+    apply: 'build',
+    generateBundle: {
+      order: 'post',
+      handler(_options, bundle) {
+        const page = bundle['index.html'];
+        if (page?.type !== 'asset') return;
+        page.source = String(page.source).replace(/(<meta property="og:image" content=")(\/[^"]+)/,
+          (_, opening, path) => opening + new URL(path, origin).href);
+      },
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => ({
-  plugins: [react()],
+  plugins: [
+    react(),
+    absoluteOpenGraphImage(mode === 'server'
+      ? process.env.APP_ORIGIN || `http://127.0.0.1:${defaultPort}`
+      : 'https://sanchovas.github.io'),
+  ],
   resolve: {
     alias: {
       '#data-adapter': fileURLToPath(new URL(

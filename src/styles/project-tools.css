@@ -34,7 +34,7 @@
   min-block-size: 2.75rem;
   min-inline-size: 0;
   padding: var(--space-2) var(--space-3);
-  border: var(--border);
+  border: var(--field-border);
   border-radius: var(--radius-control);
   background: var(--color-white);
   color: var(--color-ink);

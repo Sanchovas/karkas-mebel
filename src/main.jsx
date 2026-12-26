@@ -43,9 +43,9 @@ async function loadCatalog(_key, signal) {
   return { categories, products };
 }
 
-function CatalogContent({ resource, children }) {
+function CatalogContent({ resource, children, statusClassName = 'listing-page' }) {
   if (resource.data) return children(resource.data);
-  return <div className="container listing-page"><DataStatus resource={resource} /></div>;
+  return <div className={`container ${statusClassName}`}><DataStatus resource={resource} /></div>;
 }
 
 function ProjectContent({ resource, Page }) {
@@ -69,7 +69,9 @@ function App() {
       <ProjectFlowProvider>
         <Routes>
           <Route element={<SiteLayout />}>
-            <Route index element={<CatalogContent resource={resource}>{(data) => <HomePage {...data} />}</CatalogContent>} />
+            <Route index element={<CatalogContent resource={resource} statusClassName="listing-page home-status">
+              {(data) => <HomePage {...data} />}
+            </CatalogContent>} />
             <Route path="catalog/:category?" element={<CatalogContent resource={resource}>
               {({ categories }) => <CatalogPage categories={categories} />}
             </CatalogContent>} />

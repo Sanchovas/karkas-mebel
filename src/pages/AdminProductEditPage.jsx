@@ -120,6 +120,7 @@ function ProductForm({ categories, product, readOnly, notice }) {
   const [focusErrorsToken, setFocusErrorsToken] = useState(0);
   const advancedRef = useRef(null);
   const formRef = useRef(null);
+  const savePanelRef = useRef(null);
   const mountedRef = useRef(false);
   const disabled = readOnly || pending;
   const busy = pending || deletePending;
@@ -149,6 +150,22 @@ function ProductForm({ categories, product, readOnly, notice }) {
     message: 'В форме товара есть несохранённые изменения. Уйти без сохранения?',
     onDiscard: () => clearAdminDraft(draftKey),
   });
+
+  function revealFocusedControl(event) {
+    const control = event.target;
+    const panel = savePanelRef.current;
+    if (!panel || panel.contains(control)) return;
+
+    // Measure after the browser has scrolled the focused control into the viewport.
+    requestAnimationFrame(() => {
+      if (document.activeElement !== control || !panel.isConnected) return;
+      const bounds = control.getBoundingClientRect();
+      const panelBounds = panel.getBoundingClientRect();
+      if (bounds.bottom <= panelBounds.top || bounds.top >= panelBounds.bottom) return;
+
+      window.scrollBy({ top: bounds.bottom - panelBounds.top + 8, behavior: 'instant' });
+    });
+  }
 
   function clearError(...keys) {
     setFieldErrors((current) => {
@@ -339,7 +356,8 @@ function ProductForm({ categories, product, readOnly, notice }) {
       {statusMessage && <p className="admin-success" role="status">{statusMessage}</p>}
       {formError && <p className="tool-error admin-form-error" role="alert">{formError}</p>}
 
-      <form ref={formRef} className="admin-product-form" noValidate aria-busy={pending} onSubmit={handleSubmit}>
+      <form ref={formRef} className="admin-product-form" noValidate aria-busy={pending}
+        onFocus={revealFocusedControl} onSubmit={handleSubmit}>
         <section className="admin-panel admin-form-section" aria-labelledby="product-main-title">
           <h2 id="product-main-title">Основное</h2>
           <div className="admin-form-grid">
@@ -607,7 +625,7 @@ function ProductForm({ categories, product, readOnly, notice }) {
         )}
 
         {!readOnly && (
-          <div className="admin-save-panel" role="region" aria-label="Сохранение товара">
+          <div ref={savePanelRef} className="admin-save-panel" role="region" aria-label="Сохранение товара">
             <div className="tool-actions">
               <button type="submit" className="button admin-submit" disabled={busy}>
                 {pending
